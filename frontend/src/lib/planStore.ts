@@ -18,6 +18,7 @@ export interface PlanGuardado {
   riegoLargoDia: Record<string, number | null>;
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
+  horasDisponiblesPorSector?: Record<string, (number | null)[]>;
 }
 
 export interface EtoOverrides {

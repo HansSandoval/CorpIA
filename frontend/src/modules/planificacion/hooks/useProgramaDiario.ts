@@ -8,10 +8,14 @@
  *
  * Si el día no tiene programa guardado todavía, se parte de lo que ya quedó
  * planificado esa semana en la grilla (mismos bloques del día, repartidos en
- * los 24 turnos) en vez de partir vacío — `bloquesPorSectorDia`.
+ * los 24 turnos) en vez de partir vacío — `bloquesPorSectorFecha(fecha)`.
+ * La misma función sirve para sembrar el día DESTINO al mover un riego hacia
+ * otro día sin programa propio (`moverAOtroDia`) — si no, ese día quedaba
+ * guardado con solo el riego movido y perdía el resto de lo planificado esa
+ * semana. `onMoverEntreDias` refleja el traspaso en la planilla semanal.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, TURNOS_FIJOS } from "@/api";
+import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 
 export interface TurnoEditor {
@@ -23,25 +27,34 @@ export interface TurnoEditor {
 const turnosVacios = (): TurnoEditor[] =>
   TURNOS_FIJOS.map((horaInicio, orden) => ({ orden, horaInicio, bloques: [] }));
 
-export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSectorDia?: Record<string, string[]>) {
+export function useProgramaDiario(
+  campoId: string,
+  fecha: string,
+  bloquesPorSectorFecha?: (fecha: string) => Record<string, string[]>,
+  onMoverEntreDias?: (codigo: string, deFecha: string, aFecha: string) => void,
+) {
   const q = useAsync(() => api.programaDiario(campoId, fecha), [campoId, fecha]);
   const [turnos, setTurnos] = useState<TurnoEditor[]>(turnosVacios());
+  const [nota, setNota] = useState(NOTA_PROGRAMA_DIARIO_DEFECTO);
   const [avisos, setAvisos] = useState<string[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [generando, setGenerando] = useState(false);
   const [guardadoOk, setGuardadoOk] = useState<boolean | null>(null);
 
-  // Última prop recibida, leída solo cuando el efecto de abajo dispara (al
-  // cargar el día) — así un cambio del plan semanal en segundo plano no pisa
-  // ediciones manuales ya en curso en este popover.
-  const bloquesPorSectorDiaRef = useRef(bloquesPorSectorDia);
-  bloquesPorSectorDiaRef.current = bloquesPorSectorDia;
+  // Últimas props recibidas, leídas solo cuando hace falta (al cargar el día,
+  // o al mover hacia otro) — así un cambio del plan semanal en segundo plano
+  // no pisa ediciones manuales ya en curso en este popover.
+  const bloquesPorSectorFechaRef = useRef(bloquesPorSectorFecha);
+  bloquesPorSectorFechaRef.current = bloquesPorSectorFecha;
+  const onMoverEntreDiasRef = useRef(onMoverEntreDias);
+  onMoverEntreDiasRef.current = onMoverEntreDias;
 
   useEffect(() => {
     if (!q.data) return;
     setAvisos([]);
     setGuardadoOk(null);
-    const inicial = bloquesPorSectorDiaRef.current;
+    setNota(q.data.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO);
+    const inicial = bloquesPorSectorFechaRef.current?.(fecha);
     if (q.data.guardado || !inicial || Object.keys(inicial).length === 0) {
       setTurnos(q.data.turnos);
       return;
@@ -99,6 +112,14 @@ export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSect
    * día `fechaDestino`. El día destino no tiene popover abierto, así que se
    * guarda de una en el servidor; este día solo queda marcado localmente —
    * como cualquier otra edición manual — hasta que se presione "guardar".
+   *
+   * Si el destino todavía no tiene programa propio guardado, no se puede
+   * partir de sus turnos vacíos y ponerle solo el riego movido encima — eso
+   * lo dejaría guardado con SOLO ese riego, perdiendo el resto de lo
+   * planificado esa semana para ese día (quedaba "guardado: true" y el
+   * auto-relleno nunca se volvía a disparar). Por eso primero se siembra con
+   * `bloquesPorSectorFecha(fechaDestino)`, igual que si se abriera desde
+   * cero, y recién ahí se agrega el riego movido.
    */
   const moverAOtroDia = useCallback(
     async (codigo: string, deOrden: number, fechaDestino: string, sectorDe: (c: string) => string) => {
@@ -109,12 +130,21 @@ export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSect
       try {
         const sector = sectorDe(codigo);
         const destino = await api.programaDiario(campoId, fechaDestino);
-        const turnosDestino = destino.turnos.map((t) =>
+        let turnosBase = destino.turnos;
+        if (!destino.guardado) {
+          const inicialDestino = bloquesPorSectorFechaRef.current?.(fechaDestino);
+          if (inicialDestino && Object.keys(inicialDestino).length > 0) {
+            const auto = await api.programaDiarioAuto(campoId, { fecha: fechaDestino, bloquesPorSector: inicialDestino });
+            turnosBase = auto.turnos.map((t) => ({ orden: t.orden, horaInicio: TURNOS_FIJOS[t.orden], bloques: t.bloques }));
+          }
+        }
+        const turnosDestino = turnosBase.map((t) =>
           t.orden === deOrden
             ? { orden: t.orden, bloques: [...t.bloques.filter((c) => sectorDe(c) !== sector), codigo] }
             : { orden: t.orden, bloques: t.bloques },
         );
         await api.guardarProgramaDiario(campoId, { fecha: fechaDestino, turnos: turnosDestino });
+        onMoverEntreDiasRef.current?.(codigo, fecha, fechaDestino);
         setAvisos((a) => [...a, `${codigo} movido a ${fechaDestino}, mismo turno (${TURNOS_FIJOS[deOrden]}).`]);
       } catch {
         setAvisos((a) => [...a, `No se pudo mover ${codigo} a ${fechaDestino} — reintenta.`]);
@@ -129,15 +159,17 @@ export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSect
       const res = await api.guardarProgramaDiario(campoId, {
         fecha,
         turnos: turnos.map(({ orden, bloques }) => ({ orden, bloques })),
+        nota,
       });
       setTurnos(res.turnos);
+      setNota(res.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO);
       setGuardadoOk(true);
     } catch {
       setGuardadoOk(false);
     } finally {
       setGuardando(false);
     }
-  }, [campoId, fecha, turnos]);
+  }, [campoId, fecha, turnos, nota]);
 
   const generarAuto = useCallback(
     async (bloquesPorSector: Record<string, string[]>) => {
@@ -147,6 +179,8 @@ export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSect
         setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: TURNOS_FIJOS[t.orden] })));
         setAvisos(res.avisos);
         setGuardadoOk(null);
+      } catch {
+        setAvisos(["No se pudo generar el automático — reintenta."]);
       } finally {
         setGenerando(false);
       }
@@ -157,6 +191,8 @@ export function useProgramaDiario(campoId: string, fecha: string, bloquesPorSect
   return {
     cargando: q.loading,
     turnos,
+    nota,
+    setNota,
     avisos,
     guardando,
     generando,

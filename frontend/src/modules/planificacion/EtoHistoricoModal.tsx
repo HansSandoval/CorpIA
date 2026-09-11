@@ -26,6 +26,7 @@ export function EtoHistoricoModal({
   const [valores, setValores] = useState<Record<string, number | null>>({});
   const [anios, setAnios] = useState<number[]>(inicial.aniosPromedio);
   const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const valorDe = (mesNum: number, anio: number): number | null => {
     const k = `${anio}-${String(mesNum).padStart(2, "0")}`;
@@ -54,17 +55,23 @@ export function EtoHistoricoModal({
 
   const guardar = async () => {
     setGuardando(true);
-    const cambios = Object.entries(valores).map(([k, v]) => {
-      const [anio, mes] = k.split("-").map(Number);
-      return { mes, anio, eto: v };
-    });
-    const res = await api.guardarEtoHistorico(campoId, {
-      valores: cambios.length ? cambios : undefined,
-      aniosPromedio: anios,
-    });
-    setGuardando(false);
-    onGuardado(res);
-    onCerrar();
+    setError(null);
+    try {
+      const cambios = Object.entries(valores).map(([k, v]) => {
+        const [anio, mes] = k.split("-").map(Number);
+        return { mes, anio, eto: v };
+      });
+      const res = await api.guardarEtoHistorico(campoId, {
+        valores: cambios.length ? cambios : undefined,
+        aniosPromedio: anios,
+      });
+      onGuardado(res);
+      onCerrar();
+    } catch {
+      setError("No se pudo guardar — reintenta.");
+    } finally {
+      setGuardando(false);
+    }
   };
 
   return (
@@ -177,6 +184,7 @@ export function EtoHistoricoModal({
         <footer
           style={{
             display: "flex",
+            alignItems: "center",
             justifyContent: "flex-end",
             gap: 8,
             padding: "14px 18px",
@@ -184,6 +192,9 @@ export function EtoHistoricoModal({
             marginTop: 8,
           }}
         >
+          {error && (
+            <span style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.alert, marginRight: "auto" }}>{error}</span>
+          )}
           <GhostButton onClick={onCerrar}>cancelar</GhostButton>
           <button
             onClick={guardar}

@@ -9,10 +9,10 @@
  * El fallback a archivo hace que la app funcione aunque Postgres no esté.
  * Ver PLANIFICACION_DISEÑO.md §4 y §6.
  */
-import { Injectable, Logger } from "@nestjs/common";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
+import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
 import type { RiegoLargoOverrideValor } from "../datos/mappers";
 import type {
   AnotacionCelda,
@@ -31,6 +31,9 @@ export interface PlanGuardado {
   riegoLargoDia: Record<string, number | null>;
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
+  horasDisponiblesPorSector?: Record<string, (number | null)[]>;
+  /** Solo lectura — la pone el store al leer. Ignorada si viene en un guardado. */
+  actualizadoEn?: string;
 }
 
 export interface EtoOverrides {
@@ -44,7 +47,9 @@ export interface AyudaOverrides {
   textos: Record<string, string>;
 }
 
-const RAIZ = join(__dirname, "..", "..", ".data");
+// `DATA_DIR` opcional — para que los tests no escriban en el `.data/` real
+// del proyecto. Sin la variable, se comporta exactamente igual que antes.
+const RAIZ = process.env.DATA_DIR ?? join(__dirname, "..", "..", ".data");
 const claveArchivo = (s: string) => s.replace(/[^\w.-]/g, "_");
 const nulos = <T>(): T[] => new Array(7).fill(null) as T[];
 const a7 = <T>(v: unknown): (T | null)[] => {
@@ -73,28 +78,24 @@ export class PlanStore {
   }
 
   /** UUID del campo a partir de su código estable (ej. "la-redonda"). */
+  /**
+   * Sin fallback a `findFirst()`: un `campoId` que no matchea (typo, campo
+   * borrado) debe devolver null, no operar sobre el primer campo que
+   * encuentre — eso era cross-tenant silencioso. `CampoAccessGuard` ya
+   * rechaza `campoId` inexistente antes de llegar acá; esto es la segunda
+   * barrera, directa en el store.
+   */
   private async campoUuid(campoId: string): Promise<string | null> {
-    const campo =
-      (await this.prisma.campo.findUnique({ where: { codigo: campoId } })) ??
-      (await this.prisma.campo.findFirst());
+    const campo = await this.prisma.campo.findUnique({ where: { codigo: campoId } });
     return campo?.id ?? null;
   }
 
   // --- archivo -----------------------------------------------------------------
   private leerArchivo<T>(rel: string, fallback: T): T {
-    try {
-      const ruta = join(RAIZ, rel);
-      if (!existsSync(ruta)) return fallback;
-      return JSON.parse(readFileSync(ruta, "utf-8")) as T;
-    } catch (err) {
-      this.log.warn(`No se pudo leer ${rel}: ${(err as Error).message}`);
-      return fallback;
-    }
+    return leerJson(join(RAIZ, rel), fallback);
   }
   private escribirArchivo(rel: string, data: unknown): void {
-    const ruta = join(RAIZ, rel);
-    mkdirSync(dirname(ruta), { recursive: true });
-    writeFileSync(ruta, JSON.stringify(data, null, 2), "utf-8");
+    escribirJsonAtomico(join(RAIZ, rel), data);
   }
   private archivoPlan = (campoId: string, lunes: string) =>
     join("planes", `${claveArchivo(campoId)}__${claveArchivo(lunes)}.json`);
@@ -108,18 +109,35 @@ export class PlanStore {
     return this.leerArchivo<PlanGuardado | null>(this.archivoPlan(campoId, lunes), null);
   }
 
-  async guardarPlan(campoId: string, lunes: string, plan: PlanGuardado): Promise<void> {
+  async guardarPlan(campoId: string, lunes: string, plan: PlanGuardado, siVersion?: string): Promise<void> {
     if (await this.conPrisma()) {
       const uuid = await this.campoUuid(campoId);
-      if (uuid) return this.guardarPlanPrisma(uuid, lunes, plan);
+      if (uuid) return this.guardarPlanPrisma(uuid, lunes, plan, siVersion);
     }
+    // El fallback de archivo no implementa bloqueo optimista (un solo
+    // archivo, un solo proceso de dev) — `siVersion` se ignora acá a
+    // propósito. Ver limitación documentada en AUDITORIA-ESCALABILIDAD.md.
     this.escribirArchivo(this.archivoPlan(campoId, lunes), plan);
   }
 
   private async leerPlanPrisma(campoUuid: string, lunes: string): Promise<PlanGuardado | null> {
+    // OJO: `select` explícito, sin `horasDisponiblesPorSector` — esa columna
+    // es nueva en el schema y todavía no tiene migración aplicada en la base
+    // real. Pedirla (o dejar el `include` implícito de antes, que trae todo)
+    // tira "column does not exist" y rompe el plan semanal entero. Sacar
+    // este comentario (y volver a pedirla) recién cuando exista la columna.
     const header = await this.prisma.planSemana.findUnique({
       where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
-      include: { celdas: { include: { bloque: { select: { codigo: true } } } } },
+      select: {
+        id: true,
+        modo: true,
+        frecuenciaDias: true,
+        et0: true,
+        et0Real: true,
+        lluvia: true,
+        actualizadoEn: true,
+        celdas: { include: { bloque: { select: { codigo: true } } } },
+      },
     });
     if (!header) return null;
 
@@ -147,6 +165,8 @@ export class PlanStore {
       riegoLargoDia,
       config: { modo: header.modo as ModoAuto, frecuenciaDias: header.frecuenciaDias },
       anotaciones,
+      horasDisponiblesPorSector: {}, // ídem — sin columna todavía, ver comentario arriba
+      actualizadoEn: header.actualizadoEn.toISOString(),
     };
   }
 
@@ -154,7 +174,26 @@ export class PlanStore {
     campoUuid: string,
     lunes: string,
     plan: PlanGuardado,
+    siVersion?: string,
   ): Promise<void> {
+    // Bloqueo optimista: si el cliente mandó la versión que vio al leer, y
+    // ya hay un plan guardado con OTRA `actualizadoEn`, alguien más guardó
+    // esta semana en el medio — se rechaza en vez de pisarlo en silencio.
+    if (siVersion) {
+      const actual = await this.prisma.planSemana.findUnique({
+        where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
+        select: { actualizadoEn: true },
+      });
+      if (actual && actual.actualizadoEn.toISOString() !== siVersion) {
+        throw new ConflictException(
+          "Este plan cambió desde que lo cargaste — recárgalo antes de guardar de nuevo.",
+        );
+      }
+    }
+
+    // `plan.horasDisponiblesPorSector` no se persiste todavía en Postgres —
+    // falta la migración de la columna (ver `leerPlanPrisma`). Se guarda
+    // igual en el fallback de archivo.
     const bloques = await this.prisma.bloque.findMany({
       where: { campoId: campoUuid },
       select: { id: true, codigo: true },

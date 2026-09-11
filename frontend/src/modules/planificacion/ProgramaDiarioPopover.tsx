@@ -15,14 +15,16 @@
  * elige quitarlo o mandarlo a otro día. Ver PLANIFICACION_DISEÑO.md
  * (programa diario).
  */
-import { useMemo, useState } from "react";
-import { Download, Wand2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, Download, Wand2, X } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { GhostButton } from "@/design/primitives";
 import type { Bloque } from "@/api";
 import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, VENTANA_FIN, VENTANA_INICIO } from "@/api";
-import { fechaLarga, sumarDias } from "@/lib/semana";
-import { exportarProgramaDiario } from "@/lib/exportarProgramaDiario";
+import { fechaCompleta, sumarDias } from "@/lib/semana";
+import { exportarProgramaDiarioXlsx } from "@/lib/exportarProgramaDiario";
+import { exportarProgramaDiarioPdf } from "@/lib/exportarProgramaDiarioPdf";
+import { logoUrl } from "@/lib/logo";
 import type { Grupo } from "./planUtils";
 import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
 
@@ -34,7 +36,8 @@ export function ProgramaDiarioPopover({
   fecha,
   bloques,
   sectores,
-  bloquesPorSectorDia,
+  bloquesPorSectorFecha,
+  onMoverEntreDias,
   onCerrar,
 }: {
   campoId: string;
@@ -42,11 +45,25 @@ export function ProgramaDiarioPopover({
   fecha: string;
   bloques: Bloque[];
   sectores: Grupo[];
-  bloquesPorSectorDia?: Record<string, string[]>;
+  /** Bloques con horas>0 en la grilla semanal para una fecha cualquiera (no solo `fecha`). */
+  bloquesPorSectorFecha?: (fecha: string) => Record<string, string[]>;
+  /** Refleja en la planilla semanal un riego movido de un día a otro desde acá. */
+  onMoverEntreDias?: (codigo: string, deFecha: string, aFecha: string) => void;
   onCerrar: () => void;
 }) {
-  const pd = useProgramaDiario(campoId, fecha, bloquesPorSectorDia);
+  const pd = useProgramaDiario(campoId, fecha, bloquesPorSectorFecha, onMoverEntreDias);
   const [autoAbierto, setAutoAbierto] = useState(false);
+  const [descargarAbierto, setDescargarAbierto] = useState(false);
+  const [logoSrc, setLogoSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    void logoUrl().then((url) => {
+      if (vivo) setLogoSrc(url);
+    });
+    return () => {
+      vivo = false;
+    };
+  }, []);
   const [arrastrando, setArrastrando] = useState<Arrastre | null>(null);
   const [sueltoFuera, setSueltoFuera] = useState<(Arrastre & { x: number; y: number }) | null>(null);
 
@@ -71,15 +88,18 @@ export function ProgramaDiarioPopover({
         setArrastrando(null);
       }}
     >
-      <div onClick={(e) => e.stopPropagation()} style={{ ...card, width: 980, maxWidth: "95vw" }}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ ...card, width: 980, maxWidth: "95vw", height: "min(92vh, 1010px)" }}
+      >
         <header style={head}>
           <div>
             <div style={{ fontFamily: FONT_DISPLAY, fontSize: 15, fontWeight: 600, color: T.ink }}>
               Programación diaria
             </div>
             <div style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted, marginTop: 1 }}>
-              {fechaLarga(fecha)} · 24 turnos fijos · personal en planta {VENTANA_INICIO}–{VENTANA_FIN} · meta{" "}
-              {CAUDAL_MIN_LS}–{CAUDAL_MAX_LS} L/s por turno
+              24 turnos fijos · personal en planta {VENTANA_INICIO}–{VENTANA_FIN} · meta {CAUDAL_MIN_LS}–{CAUDAL_MAX_LS}{" "}
+              L/s por turno
             </div>
           </div>
           <button onClick={onCerrar} style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
@@ -87,7 +107,7 @@ export function ProgramaDiarioPopover({
           </button>
         </header>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
           <div style={{ position: "relative" }}>
             <GhostButton onClick={() => setAutoAbierto((v) => !v)}>
               <Wand2 size={13} /> planificar automático
@@ -106,18 +126,77 @@ export function ProgramaDiarioPopover({
             )}
           </div>
           <div style={{ flex: 1 }} />
-          <GhostButton
-            onClick={() =>
-              exportarProgramaDiario(
-                fecha,
-                pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
-                bloques,
-                campoNombre,
-              )
-            }
-          >
-            <Download size={13} /> descargar
-          </GhostButton>
+          <div style={{ position: "relative" }}>
+            <GhostButton onClick={() => setDescargarAbierto((v) => !v)}>
+              <Download size={13} /> descargar <ChevronDown size={12} />
+            </GhostButton>
+            {descargarAbierto && (
+              <>
+                <div onClick={() => setDescargarAbierto(false)} style={{ position: "fixed", inset: 0, zIndex: 60 }} />
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "calc(100% + 6px)",
+                    right: 0,
+                    zIndex: 61,
+                    width: 160,
+                    background: T.surface,
+                    border: `1px solid ${T.line}`,
+                    borderRadius: 5,
+                    boxShadow: "0 12px 34px rgba(19,42,33,0.18)",
+                    overflow: "hidden",
+                  }}
+                >
+                  {[
+                    {
+                      label: "Excel (.xlsx)",
+                      onClick: () =>
+                        void exportarProgramaDiarioXlsx(
+                          fecha,
+                          pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
+                          bloques,
+                          campoNombre,
+                          pd.nota,
+                        ),
+                    },
+                    {
+                      label: "PDF",
+                      onClick: () =>
+                        void exportarProgramaDiarioPdf(
+                          fecha,
+                          pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
+                          bloques,
+                          campoNombre,
+                          pd.nota,
+                        ),
+                    },
+                  ].map((op) => (
+                    <button
+                      key={op.label}
+                      onClick={() => {
+                        op.onClick();
+                        setDescargarAbierto(false);
+                      }}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        textAlign: "left",
+                        fontFamily: FONT_MONO,
+                        fontSize: 11.5,
+                        color: T.ink,
+                        background: "none",
+                        border: "none",
+                        padding: "8px 12px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {op.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <button
             onClick={() => void pd.guardar()}
             disabled={pd.guardando}
@@ -138,7 +217,7 @@ export function ProgramaDiarioPopover({
         </div>
 
         {pd.avisos.length > 0 && (
-          <div style={{ margin: "10px 16px 0", padding: "8px 12px", background: "#FFF8E1", border: "1px solid #F0D98C", borderRadius: 4 }}>
+          <div style={{ flexShrink: 0, margin: "10px 16px 0", padding: "8px 12px", background: "#FFF8E1", border: "1px solid #F0D98C", borderRadius: 4 }}>
             {pd.avisos.map((a, i) => (
               <div key={i} style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: "#7A5C00", lineHeight: 1.5 }}>
                 {a}
@@ -147,22 +226,82 @@ export function ProgramaDiarioPopover({
           </div>
         )}
 
-        <div style={{ padding: 16, maxHeight: "62vh", overflow: "auto" }}>
+        {/* Instructivo del día (editable) y fecha — el rojo/negrita y las
+            franjas de color solo van en el Excel/PDF descargado, acá se ve
+            liso como el resto de la app. */}
+        <div style={{ flexShrink: 0, padding: "14px 16px 4px" }}>
+          {logoSrc && <img src={logoSrc} alt="Córpora Agrícola" style={{ height: 26, display: "block", margin: "0 auto 8px" }} />}
+          <textarea
+            value={pd.nota}
+            onChange={(e) => pd.setNota(e.target.value)}
+            rows={2}
+            placeholder="instructivo del día (editable) — va arriba de la tabla al descargar"
+            style={{
+              display: "block",
+              width: "100%",
+              resize: "vertical",
+              fontFamily: FONT_SANS,
+              fontSize: 12,
+              color: T.ink,
+              textAlign: "center",
+              background: "transparent",
+              border: `1px dashed ${T.lineSoft}`,
+              borderRadius: 4,
+              padding: "6px 10px",
+              lineHeight: 1.4,
+            }}
+          />
+          <div style={{ fontFamily: FONT_DISPLAY, fontSize: 14, fontWeight: 600, color: T.ink, textAlign: "center", margin: "8px 0 2px" }}>
+            {fechaCompleta(fecha)}
+          </div>
+        </div>
+
+        {/* Encabezado fijo de verdad: una tabla aparte arriba, no `position:
+            sticky` sobre el <thead> de la tabla que scrollea. El sticky acá
+            (header + body en la misma tabla, dentro de un contenedor con
+            `overflow:auto` que a su vez vive en una caja de alto por
+            flexbox) tiene un bug de repintado en Chrome — al hacer scroll
+            de verdad (rueda del mouse) la fila que va quedando atrás
+            reaparece pintada ENCIMA del encabezado en vez de detrás. Con
+            dos tablas separadas (mismo `colgroup` para que las columnas
+            calcen) es imposible que se superpongan porque no comparten
+            scroll ni sticky. */}
+        <div style={{ flexShrink: 0, padding: "8px 16px 0" }}>
+          <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
+            <colgroup>
+              <col style={{ width: 60 }} />
+              {sectoresUsados.map((s) => (
+                <col key={s} />
+              ))}
+              <col style={{ width: 84 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th style={th}>HRS</th>
+                {sectoresUsados.map((s) => (
+                  <th key={s} style={th}>
+                    {s}
+                  </th>
+                ))}
+                <th style={th}>LTS/SG</th>
+              </tr>
+            </thead>
+          </table>
+        </div>
+
+        <div style={{ flex: "1 1 auto", minHeight: 0, overflow: "hidden", position: "relative" }}>
+        <div style={{ position: "absolute", inset: 0, padding: "0 16px 16px", overflow: "auto" }}>
           {pd.cargando ? (
             <div style={{ padding: 30, textAlign: "center", color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
           ) : (
-            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0 }}>
-              <thead>
-                <tr>
-                  <th style={{ ...th, width: 60 }}>Hora</th>
-                  {sectoresUsados.map((s) => (
-                    <th key={s} style={th}>
-                      sector {s}
-                    </th>
-                  ))}
-                  <th style={{ ...th, width: 84 }}>L/s</th>
-                </tr>
-              </thead>
+            <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
+              <colgroup>
+                <col style={{ width: 60 }} />
+                {sectoresUsados.map((s) => (
+                  <col key={s} />
+                ))}
+                <col style={{ width: 84 }} />
+              </colgroup>
               <tbody>
                 {pd.turnos.map((t) => {
                   const total = totalTurno(t);
@@ -254,6 +393,7 @@ export function ProgramaDiarioPopover({
               </tbody>
             </table>
           )}
+        </div>
         </div>
 
         <footer style={{ ...foot, justifyContent: "flex-end" }}>
@@ -549,6 +689,7 @@ const card: React.CSSProperties = {
   flexDirection: "column",
 };
 const head: React.CSSProperties = {
+  flexShrink: 0,
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
@@ -556,6 +697,7 @@ const head: React.CSSProperties = {
   borderBottom: `1px solid ${T.lineSoft}`,
 };
 const foot: React.CSSProperties = {
+  flexShrink: 0,
   display: "flex",
   alignItems: "center",
   padding: "10px 16px",
@@ -571,8 +713,6 @@ const th: React.CSSProperties = {
   textAlign: "left",
   padding: "6px 6px",
   borderBottom: `1px solid ${T.line}`,
-  position: "sticky",
-  top: 0,
   background: T.surface,
 };
 const td: React.CSSProperties = {

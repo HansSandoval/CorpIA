@@ -1,12 +1,17 @@
 /**
- * Deja Postgres listo en un solo paso:
- *   1. aplica schema.prisma a la base (la crea si no existe)
- *   2. siembra los datos de La Redonda
+ * Deja Postgres listo en un solo paso, SIN destruir datos si ya existen:
+ *   1. aplica las migraciones versionadas de `prisma/migrations/` (crea la
+ *      base/tablas si no existen; si ya existen y están al día, no hace nada)
+ *   2. siembra/reimporta los datos de referencia de La Redonda (seguro de
+ *      re-correr — ver `prisma/seed.ts`)
  *
  * Uso:  npm run db:setup
  *
  * Lo único que tienes que poner tú es la contraseña de Postgres en backend/.env
  * (línea DATABASE_URL). Ver el README.
+ *
+ * Para tirar la base entera y empezar de cero (dev, nunca en producción):
+ * npm run db:reset — es un comando aparte y explícito, no este.
  */
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -45,21 +50,18 @@ if (!url || url.includes("TU_PASSWORD") || url.includes("TU_CLAVE")) {
 const run = (cmd) => execSync(cmd, { cwd: root, stdio: "inherit" });
 
 try {
-  console.log(
-    "→ Aplicando el esquema a Postgres (recrea las tablas — Fase 1: todos los\n" +
-      "  datos salen del seed o se regeneran desde la app)…",
-  );
-  run("npx prisma db push --force-reset --accept-data-loss --skip-generate");
+  console.log("→ Aplicando migraciones a Postgres (crea lo que falte; no toca lo que ya está)…");
+  run("npx prisma migrate deploy");
   console.log("\n→ Generando el cliente Prisma…");
   run("npx prisma generate");
-  console.log("\n→ Sembrando La Redonda…");
+  console.log("\n→ Sembrando/actualizando los datos de referencia de La Redonda…");
   run("npx prisma db seed");
   console.log(
     [
       "",
-      "✔  Base lista. El backend ya usa Postgres para la planificación",
-      "   (planes, ETo histórico y ayuda contextual). Lo demás sigue saliendo",
-      "   del Excel hasta la Fase 2.",
+      "✔  Base lista. El backend usa Postgres para planificación y programación",
+      "   diaria. El resto (campos/bloques/riego/clima/plantillas) todavía sale",
+      "   del Excel hasta que se termine la migración a Prisma (Fase 2).",
       "",
       "   Arranca el backend con:  npm run start:dev",
       "",
@@ -74,9 +76,12 @@ try {
       "   Lo más común:",
       "   - la contraseña de 'postgres' en backend/.env no es correcta",
       "   - el puerto no coincide (5432 = PostgreSQL 17, 5433 = PostgreSQL 18)",
+      "   - la base ya tiene tablas de una `db push` anterior (sin historial de",
+      "     migraciones) — corre una vez:",
+      "       npx prisma migrate resolve --applied 20260911000000_init",
+      "     y vuelve a intentar `npm run db:setup`.",
       "",
-      "   Corrige la línea DATABASE_URL en backend/.env y vuelve a correr:",
-      "     npm run db:setup",
+      "   Corrige lo que corresponda y vuelve a correr:  npm run db:setup",
       "",
     ].join("\n"),
   );

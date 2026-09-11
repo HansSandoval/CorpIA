@@ -8,7 +8,7 @@ import { diasEntre, semanaDe, sumarDias } from "@/lib/semana";
 import { calcularSemana } from "@/lib/reposicion";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
 import { generarProgramaDiario } from "@/lib/programaDiario";
-import { NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "./types";
+import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_FIJOS } from "./types";
 import {
   guardarAyuda,
   guardarEto,
@@ -49,7 +49,13 @@ import type {
 
 const CAMPO_ID = "la-redonda";
 const CICLO_LARGO = EXCEL.meta.dias_ciclo_riego_largo || 15;
-const hoy = () => new Date().toISOString().slice(0, 10);
+// Fecha local (Chile), no UTC — ver `@/lib/semana` `isoHoy()`.
+const hoy = () => {
+  const d = new Date();
+  const mes = String(d.getMonth() + 1).padStart(2, "0");
+  const dia = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mes}-${dia}`;
+};
 
 // ---------------------------------------------------------------- campos
 export function mockCampos(): Campo[] {
@@ -467,6 +473,7 @@ export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana
       riegoLargoDia: { ...marcaLargo, ...(guardado.riegoLargoDia ?? {}) },
       config: guardado.config ?? CONFIG_DEFECTO,
       anotaciones: guardado.anotaciones ?? {},
+      horasDisponiblesPorSector: completar(SECTORES, guardado.horasDisponiblesPorSector, {}),
       guardado: true,
     };
   }
@@ -482,6 +489,7 @@ export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana
     riegoLargoDia: marcaLargo,
     config: CONFIG_DEFECTO,
     anotaciones: {},
+    horasDisponiblesPorSector: Object.fromEntries(SECTORES.map((s) => [s, sieteNulos()])),
     guardado: false,
   };
 }
@@ -497,6 +505,7 @@ export function mockGuardarPlan(campoId = CAMPO_ID, input: PlanSemanaInput): Pla
     riegoLargoDia: input.riegoLargoDia,
     config: input.config ?? CONFIG_DEFECTO,
     anotaciones: input.anotaciones ?? {},
+    horasDisponiblesPorSector: input.horasDisponiblesPorSector ?? {},
   };
   guardarPlan(campoId, lunes, plan);
   return mockPlanSemana(campoId, lunes);

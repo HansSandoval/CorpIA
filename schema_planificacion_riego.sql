@@ -326,6 +326,9 @@ CREATE TABLE plan_semana (
     et0              JSONB NOT NULL DEFAULT '[]',
     et0_real         JSONB,                                -- null = sin dato aún
     lluvia           JSONB NOT NULL DEFAULT '[]',
+    -- Horas de turno manual por sector (7 valores lun→dom, con nulls) —
+    -- capacidad vs. horas a regar, editable entre 8-24.
+    horas_disponibles_por_sector JSONB,
     actualizado_en   TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (campo_id, lunes)
 );

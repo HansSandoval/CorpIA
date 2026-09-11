@@ -1,8 +1,10 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { DatosService } from "../datos/datos.service";
 import * as m from "../datos/mappers";
 import { generarPlanAuto, type BloqueAuto } from "./plan-auto.logic";
 import { PlanStore, type PlanGuardado } from "./plan-store";
+import { SECTORES } from "../contracts";
+import { diasEntre, sumarDias } from "../lib/fecha";
 import type {
   AutoPlanRequest,
   AutoPlanResultado,
@@ -16,14 +18,6 @@ import type {
   SemanaDatos,
 } from "../contracts";
 
-const DIA_MS = 864e5;
-const parseIso = (iso: string) => {
-  const [y, mo, d] = iso.split("-").map(Number);
-  return Date.UTC(y, mo - 1, d);
-};
-const sumarDias = (iso: string, n: number) =>
-  new Date(parseIso(iso) + n * DIA_MS).toISOString().slice(0, 10);
-const diasEntre = (a: string, b: string) => Math.round((parseIso(b) - parseIso(a)) / DIA_MS);
 const nulos = <T>(): T[] => new Array(7).fill(null) as T[];
 
 const CONFIG_DEFECTO = { modo: "historico" as const, frecuenciaDias: 2 };
@@ -74,7 +68,9 @@ export class PlanificacionService {
         riegoLargoDia: { ...marcaLargo, ...(guardado.riegoLargoDia ?? {}) },
         config: guardado.config ?? CONFIG_DEFECTO,
         anotaciones: guardado.anotaciones ?? {},
+        horasDisponiblesPorSector: completar(SECTORES, guardado.horasDisponiblesPorSector, {}),
         guardado: true,
+        actualizadoEn: guardado.actualizadoEn,
       };
     }
 
@@ -89,11 +85,18 @@ export class PlanificacionService {
       riegoLargoDia: marcaLargo,
       config: CONFIG_DEFECTO,
       anotaciones: {},
+      horasDisponiblesPorSector: Object.fromEntries(SECTORES.map((s) => [s, nulos()])),
       guardado: false,
     };
   }
 
   async guardarPlan(campoId: string, input: PlanSemanaInput): Promise<PlanSemana> {
+    this.validarBloquesDelCampo(campoId, [
+      ...Object.keys(input.horas),
+      ...Object.keys(input.origen),
+      ...Object.keys(input.riegoLargoDia),
+    ]);
+    this.validarSectores(Object.keys(input.horasDisponiblesPorSector ?? {}));
     const lunes = m.semanaDatos(this.datos.excel, input.lunes).lunes;
     const plan: PlanGuardado = {
       et0: input.et0,
@@ -104,8 +107,9 @@ export class PlanificacionService {
       riegoLargoDia: input.riegoLargoDia,
       config: input.config ?? CONFIG_DEFECTO,
       anotaciones: input.anotaciones ?? {},
+      horasDisponiblesPorSector: input.horasDisponiblesPorSector ?? {},
     };
-    await this.store.guardarPlan(campoId, lunes, plan);
+    await this.store.guardarPlan(campoId, lunes, plan, input.siVersion);
     return this.planSemana(campoId, lunes);
   }
 
@@ -240,6 +244,32 @@ export class PlanificacionService {
       out[r.bloqueId] = r.proximo && r.proximo >= lunes && r.proximo <= domingo ? diasEntre(lunes, r.proximo) : null;
     }
     return out;
+  }
+
+  /**
+   * `horas`/`origen`/`riegoLargoDia` vienen keyed por código de bloque
+   * (`Bloque.id === Bloque.codigo`, ver `mappers.bloques`) — un código que no
+   * pertenece al campo no se descarta en silencio (eso hacía
+   * `PlanStore.guardarPlanPrisma`, ver su comentario): se rechaza acá, antes
+   * de llegar al store, con un 400 explícito.
+   */
+  private validarBloquesDelCampo(campoId: string, codigos: string[]): void {
+    const validos = new Set(m.bloques(this.datos.excel, campoId).map((b) => b.codigo));
+    const invalidos = [...new Set(codigos)].filter((c) => !validos.has(c));
+    if (invalidos.length) {
+      throw new BadRequestException(
+        `Bloque(s) inválidos para el campo ${campoId}: ${invalidos.join(", ")}`,
+      );
+    }
+  }
+
+  /** `horasDisponiblesPorSector` va keyed por sector — no por bloque. */
+  private validarSectores(sectores: string[]): void {
+    const validos = new Set(SECTORES);
+    const invalidos = [...new Set(sectores)].filter((s) => !validos.has(s));
+    if (invalidos.length) {
+      throw new BadRequestException(`Sector(es) inválidos: ${invalidos.join(", ")}`);
+    }
   }
 }
 

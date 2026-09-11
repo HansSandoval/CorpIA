@@ -29,13 +29,29 @@ npm run start:dev
 ```
 
 Con la base lista, la planificación pasa a guardarse en Postgres
-(`plan_semana` + `plan_bloque_dia`, `eto_historico_anual` + `eto_plan_config`,
-`ayuda_contextual`); el resto sigue saliendo del Excel hasta la Fase 2.
+(`plan_semana` + `plan_bloque_dia`, `programa_diario*`,
+`eto_historico_anual` + `eto_plan_config`, `ayuda_contextual`); el resto
+sigue saliendo del Excel hasta la Fase 2.
 
 `prisma/schema.prisma` y `../schema_planificacion_riego.sql` están en sync a
-mano. `npm run db:setup` usa `prisma db push --force-reset` — **recrea las
-tablas**: en Fase 1 todos los datos salen del seed o se regeneran desde la app,
-así que re-correrlo es seguro. El `.sql` queda como referencia.
+mano. **`npm run db:setup` usa migraciones versionadas** (`prisma migrate
+deploy`, `prisma/migrations/`) — aplica lo que falte y no toca lo que ya
+existe; es seguro re-correrlo (el seed también es idempotente: hace `upsert`
+del campo y solo reimporta tablas de referencia, nunca planes ni cuentas).
+El `.sql` queda como referencia.
+
+Si tu base ya tenía las tablas creadas con el flujo viejo (`prisma db push`,
+sin historial de migraciones), la primera vez que corras `db:setup` vas a
+necesitar decirle a Prisma que la migración inicial ya está aplicada:
+
+```bash
+npx prisma migrate resolve --applied 20260911000000_init
+npm run db:setup
+```
+
+**Reset destructivo** (tira todo y empieza de cero — solo desarrollo, nunca
+con datos que te importe conservar): `npm run db:reset`. Es un comando
+aparte y explícito; `db:setup` nunca hace esto.
 
 Ver **`../PLANIFICACION_DISEÑO.md`** para el diseño del módulo de planificación.
 

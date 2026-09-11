@@ -13,7 +13,7 @@ import { IntegracionesModule } from "./integraciones/integraciones.module";
   imports: [
     PrismaModule, // Global — hoy solo lo usa el seed
     DatosModule, // Global — fuente temporal (Excel) de Fase 1
-    AuthModule, // vacío — Fase 2
+    AuthModule, // Global — login/JWT/roles listos, no exigidos salvo AUTH_ENFORCE=true (ver su comentario)
     IntegracionesModule, // stubs — Fase 2
     CamposModule,
     PlanificacionModule,

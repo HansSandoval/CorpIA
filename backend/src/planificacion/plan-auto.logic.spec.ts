@@ -1,0 +1,134 @@
+import { generarPlanAuto, type BloqueAuto, type EntradaAuto } from "./plan-auto.logic";
+
+// LUN 7 .. DOM 13 sept 2026 — la misma semana usada en el resto del proyecto.
+const DIAS = ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"];
+const [LUN, MAR, MIE, JUE, VIE, SAB, DOM] = [0, 1, 2, 3, 4, 5, 6];
+
+function bloque(overrides: Partial<BloqueAuto> = {}): BloqueAuto {
+  return { id: "b1", zona: "ORIENTE", mmPorRiego: 4, horasNormales: 2, ...overrides };
+}
+
+function entrada(overrides: Partial<EntradaAuto> = {}): EntradaAuto {
+  return {
+    dias: DIAS,
+    modo: "frecuencia",
+    frecuenciaDias: 3,
+    bloques: [bloque()],
+    pctReposicion: {},
+    etoDia: () => 2,
+    ultimoRiego: {},
+    riegoLargo: {},
+    horasActuales: {},
+    origenActual: {},
+    ...overrides,
+  };
+}
+
+describe("generarPlanAuto — modo frecuencia", () => {
+  it("riega cada N días desde el ancla, y lo que cae fin de semana se adelanta a viernes", () => {
+    // ancla 2026-09-04 (viernes anterior), n=3 -> debería tocar lun(3), jue(6), dom(9)
+    // domingo es fin de semana -> se mueve a viernes (que no estaba ocupado).
+    const res = generarPlanAuto(entrada({ ultimoRiego: { b1: "2026-09-04" } }));
+    const fila = res.horas.b1;
+    expect(fila[LUN]).toBe(2);
+    expect(fila[JUE]).toBe(2);
+    expect(fila[VIE]).toBe(2); // el domingo original, reubicado
+    expect(fila[SAB]).toBeNull();
+    expect(fila[DOM]).toBeNull();
+    expect(res.origen.b1[LUN]).toBe("auto");
+    expect(res.origen.b1[VIE]).toBe("auto");
+  });
+
+  it("un riego real (origen null + valor) nunca se pisa", () => {
+    const res = generarPlanAuto(
+      entrada({
+        ultimoRiego: { b1: "2026-09-04" },
+        horasActuales: { b1: [null, null, null, 3.5, null, null, null] }, // jueves ya regado de verdad
+        origenActual: { b1: [null, null, null, null, null, null, null] },
+      }),
+    );
+    expect(res.horas.b1[JUE]).toBe(3.5); // no 2 (lo que pondría el automático)
+    expect(res.origen.b1[JUE]).toBeNull();
+  });
+
+  it("una celda manual que el automático cambiaría aparece en conflictos", () => {
+    const res = generarPlanAuto(
+      entrada({
+        ultimoRiego: { b1: "2026-09-04" },
+        horasActuales: { b1: [5, null, null, null, null, null, null] }, // lunes editado a mano
+        origenActual: { b1: ["manual", null, null, null, null, null, null] },
+      }),
+    );
+    expect(res.conflictos).toEqual([{ bloqueId: "b1", dia: LUN }]);
+  });
+
+  it("respeta `desde`/`hasta` aunque matemáticamente tocara regar otro día", () => {
+    const res = generarPlanAuto(
+      entrada({ ultimoRiego: { b1: "2026-09-04" }, desde: "2026-09-10", hasta: "2026-09-13" }),
+    );
+    expect(res.horas.b1[LUN]).toBeNull(); // fuera de rango, aunque tocaba
+    expect(res.horas.b1[JUE]).toBe(2); // dentro de rango
+  });
+
+  it("bloquesFiltro deja intactos los bloques no seleccionados", () => {
+    const dos = [bloque({ id: "b1" }), bloque({ id: "b2" })];
+    const res = generarPlanAuto(
+      entrada({
+        bloques: dos,
+        bloquesFiltro: ["b1"],
+        ultimoRiego: { b1: "2026-09-04", b2: "2026-09-04" },
+        horasActuales: { b2: [9, 9, 9, 9, 9, 9, 9] },
+        origenActual: { b2: ["manual", "manual", "manual", "manual", "manual", "manual", "manual"] },
+      }),
+    );
+    expect(res.horas.b2).toEqual([9, 9, 9, 9, 9, 9, 9]); // sin tocar
+    expect(res.horas.b1[LUN]).toBe(2); // sí generado
+  });
+});
+
+describe("generarPlanAuto — modo histórico", () => {
+  it("riega cuando el acumulado de ETo alcanza mmPorRiego, y nunca en fin de semana si hay alternativa", () => {
+    // etoDia constante = 2, mmPorRiego = 4 -> dispara cada 2 días.
+    const res = generarPlanAuto(
+      entrada({
+        modo: "historico",
+        ultimoRiego: { b1: "2026-09-05" }, // sábado anterior
+        etoDia: () => 2,
+      }),
+    );
+    const auto = res.origen.b1.map((o, i) => (o === "auto" ? i : null)).filter((x) => x !== null);
+    expect(auto.length).toBeGreaterThan(0);
+    expect(auto).not.toContain(SAB);
+    expect(auto).not.toContain(DOM);
+  });
+
+  it("sin ETo para un día, no inventa riego (corta el camino)", () => {
+    const res = generarPlanAuto(
+      entrada({
+        modo: "historico",
+        ultimoRiego: { b1: "2026-09-05" },
+        etoDia: (iso) => (iso === "2026-09-07" ? null : 2), // corta justo al llegar a la semana
+      }),
+    );
+    expect(res.origen.b1.every((o) => o !== "auto")).toBe(true);
+  });
+});
+
+describe("generarPlanAuto — riego largo", () => {
+  it("marca riegoLargoDia y dobla las horas cuando `proximo` cae en la semana", () => {
+    const res = generarPlanAuto(
+      entrada({
+        ultimoRiego: {},
+        riegoLargo: { b1: { proximo: "2026-09-09", horas: null } }, // miércoles
+      }),
+    );
+    expect(res.riegoLargoDia.b1).toBe(MIE);
+    expect(res.horas.b1[MIE]).toBe(4); // horasNormales(2) * 2
+    expect(res.origen.b1[MIE]).toBe("auto");
+  });
+
+  it("sin `proximo`, riegoLargoDia queda null", () => {
+    const res = generarPlanAuto(entrada({ riegoLargo: { b1: { proximo: null, horas: null } } }));
+    expect(res.riegoLargoDia.b1).toBeNull();
+  });
+});

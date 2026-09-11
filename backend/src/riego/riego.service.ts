@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 import { DatosService } from "../datos/datos.service";
 import * as m from "../datos/mappers";
 import type { RiegoLargoOverrideValor } from "../datos/mappers";
@@ -43,6 +43,11 @@ export class RiegoService {
     bloqueId: string,
     patch: RiegoLargoOverrideValor,
   ): Promise<RiegoLargoBloque[]> {
+    // `PlanStore.guardarRiegoLargo` ignoraba en silencio un `bloqueId` que no
+    // pertenece al campo (devolvía 200 sin cambiar nada). Se valida acá antes
+    // de tocar el store, con 404 explícito.
+    const existe = m.bloques(this.datos.excel, campoId).some((b) => b.codigo === bloqueId);
+    if (!existe) throw new NotFoundException(`Bloque ${bloqueId} no existe en el campo ${campoId}`);
     await this.store.guardarRiegoLargo(campoId, bloqueId, patch);
     return this.riegoLargo(campoId);
   }

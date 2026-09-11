@@ -10,6 +10,16 @@ import { useAsync } from "@/lib/useAsync";
 import { etiquetaDiaCorta, moverSemana, semanaDe, type Semana } from "@/lib/semana";
 import { aInput, nulos } from "../planUtils";
 
+/**
+ * Escapa una celda para CSV — comillas si trae el separador `;`, comillas o
+ * salto de línea, y antepone `'` si empieza con `=+-@` (inyección de
+ * fórmulas al abrir en Excel/Sheets).
+ */
+function celdaCsv(v: string): string {
+  const val = /^[=+\-@]/.test(v) ? `'${v}` : v;
+  return /[;"\n]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val;
+}
+
 export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Bloque[]) {
   const clavesSemanas = semanas.map((s) => s.lunes).join(",");
 
@@ -72,6 +82,10 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
       if (!stack?.length) return;
       const prev = stack[stack.length - 1];
       historia.current[lunes] = stack.slice(0, -1);
+      // Si había un guardado con debounce pendiente (edición a <500ms de
+      // este Ctrl+Z), cancelarlo — si no, llega después y pisa el deshecho
+      // con el valor de antes de deshacer.
+      window.clearTimeout(timers.current.get(lunes));
       setPlanes((cur) => ({ ...cur, [lunes]: prev }));
       void api.guardarPlan(campoId, aInput(prev));
     },
@@ -109,6 +123,16 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
 
   const setClima = (lunes: string, campo: "et0" | "et0Real" | "lluvia", dia: number, val: number | null) =>
     actualizar(lunes, (p) => ({ ...p, [campo]: p[campo].map((v, i) => (i === dia ? val : v)) }));
+
+  /** Horas de turno manual disponibles por sector×día — ver `CapacidadTurnosModal`. */
+  const setHorasDisponibles = (lunes: string, sector: string, dia: number, val: number | null) =>
+    actualizar(lunes, (p) => ({
+      ...p,
+      horasDisponiblesPorSector: {
+        ...p.horasDisponiblesPorSector,
+        [sector]: (p.horasDisponiblesPorSector[sector] ?? nulos()).map((h, i) => (i === dia ? val : h)),
+      },
+    }));
 
   const setAnotacion = (lunes: string, bloqueId: string, dia: number, a: AnotacionCelda) =>
     actualizar(lunes, (p) => {
@@ -160,6 +184,9 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
         riegoLargoDia: {},
         config: origen.config,
         anotaciones: {},
+        // Capacidad de turnos no se repite con el riego — es dato propio de
+        // cada semana; se deja tal cual estaba en el destino.
+        horasDisponiblesPorSector: datosDestino.horasDisponiblesPorSector,
       };
       const g = await api.guardarPlan(campoId, input);
       setPlanes((cur) => (cur[destino] ? { ...cur, [destino]: g } : cur));
@@ -175,7 +202,7 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
       b.codigo,
       ...(p.horas[b.id] ?? nulos()).map((h) => (h == null ? "" : String(h))),
     ]);
-    const csv = [enc, ...filas].map((r) => r.join(";")).join("\n");
+    const csv = [enc, ...filas].map((r) => r.map(celdaCsv).join(";")).join("\n");
     const url = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
@@ -222,6 +249,7 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
     deshacer,
     setHora,
     setClima,
+    setHorasDisponibles,
     setAnotacion,
     vaciarSemana,
     copiarSemanaAnterior,

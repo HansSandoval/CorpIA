@@ -5,6 +5,12 @@ const NOM_MES = [
   "ene", "feb", "mar", "abr", "may", "jun",
   "jul", "ago", "sep", "oct", "nov", "dic",
 ];
+const NOM_DIA_LARGO = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+// "sept" en vez de "sep" — así se ve en la hoja "PROGRAMA DIARIO" de origen.
+const NOM_MES_PROGRAMA = [
+  "ene", "feb", "mar", "abr", "may", "jun",
+  "jul", "ago", "sept", "oct", "nov", "dic",
+];
 
 export interface Semana {
   /** ISO yyyy-mm-dd del lunes */
@@ -35,8 +41,17 @@ export function lunesDe(iso: string): string {
   return fmt(d);
 }
 
+/**
+ * Fecha de HOY en horario local (Chile) — nunca `toISOString()` (UTC): entre
+ * ~20:00 y medianoche local ya es "mañana" en UTC, así que la app mostraría
+ * el día siguiente como "hoy" durante la tarde/noche, justo cuando se arma
+ * el riego nocturno (turnos desde 17:30).
+ */
 export function isoHoy(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const mes = String(d.getMonth() + 1).padStart(2, "0");
+  const dia = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mes}-${dia}`;
 }
 
 function numeroISO(lunesIso: string): { numero: number; anio: number } {
@@ -95,6 +110,13 @@ export function diasEntre(a: string, b: string): number {
 export function fechaLarga(iso: string): string {
   const d = parse(iso);
   return `${d.getUTCDate()} ${NOM_MES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** "jueves 10 sept 2026" — encabezado de la hoja de programación diaria. */
+export function fechaCompleta(iso: string): string {
+  const d = parse(iso);
+  const dia = NOM_DIA_LARGO[(d.getUTCDay() + 6) % 7];
+  return `${dia} ${d.getUTCDate()} ${NOM_MES_PROGRAMA[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 export { NOM_MES };

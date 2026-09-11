@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { CampoAccessGuard } from "../common/guards/campo-access.guard";
 import { ProgramaDiarioService } from "./programa-diario.service";
-import type { ProgramaDiarioAutoRequest, ProgramaDiarioInput } from "../contracts";
+import { FechaQueryDto, ProgramaDiarioInputDto } from "./dto/programa-diario-input.dto";
+import { ProgramaDiarioAutoRequestDto } from "./dto/programa-diario-auto-request.dto";
 
 @Controller("campos/:campoId/programa-diario")
 @UseGuards(CampoAccessGuard)
@@ -9,17 +10,17 @@ export class ProgramaDiarioController {
   constructor(private readonly programa: ProgramaDiarioService) {}
 
   @Get()
-  obtener(@Param("campoId") campoId: string, @Query("fecha") fecha: string) {
-    return this.programa.obtener(campoId, fecha);
+  obtener(@Param("campoId") campoId: string, @Query() query: FechaQueryDto) {
+    return this.programa.obtener(campoId, query.fecha);
   }
 
   @Put()
-  guardar(@Param("campoId") campoId: string, @Body() body: ProgramaDiarioInput) {
+  guardar(@Param("campoId") campoId: string, @Body() body: ProgramaDiarioInputDto) {
     return this.programa.guardar(campoId, body);
   }
 
   @Post("auto")
-  auto(@Param("campoId") campoId: string, @Body() body: ProgramaDiarioAutoRequest) {
+  auto(@Param("campoId") campoId: string, @Body() body: ProgramaDiarioAutoRequestDto) {
     return this.programa.auto(campoId, body);
   }
 }

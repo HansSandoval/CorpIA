@@ -19,31 +19,17 @@ import type {
   SemanaDatos,
 } from "../contracts";
 import { CAMPO_ID, NUM_MES, type ExcelData, type ExcelPlantillaMes } from "./datos.service";
+import { diasEntre, diasSemana, hoyLocal as hoy, lunesDe, sumarDias } from "../lib/fecha";
 
 const CICLO_LARGO = 15;
 /** Piso de la ventana de años del promedio de ETo. Ver PLANIFICACION_DISEÑO.md Q4. */
 export const ETO_ANIO_DESDE = 2023;
-const hoy = () => new Date().toISOString().slice(0, 10);
 const MESES_AB = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 const MES_NUM: Record<string, number> = {
   Enero: 1, Febrero: 2, Marzo: 3, Abril: 4, Mayo: 5, Junio: 6,
   Julio: 7, Agosto: 8, Septiembre: 9, Octubre: 10, Noviembre: 11, Diciembre: 12,
 };
-
-const parse = (iso: string) => {
-  const [y, m, d] = iso.split("-").map(Number);
-  return Date.UTC(y, m - 1, d);
-};
-const sumarDias = (iso: string, n: number) => new Date(parse(iso) + n * 864e5).toISOString().slice(0, 10);
-const diasEntre = (a: string, b: string) => Math.round((parse(b) - parse(a)) / 864e5);
-const lunesDe = (iso: string) => {
-  const d = new Date(parse(iso));
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-};
-const diasSemana = (lunesIso: string) =>
-  Array.from({ length: 7 }, (_, i) => sumarDias(lunesIso, i));
 
 export function campos(x: ExcelData): Campo[] {
   return [{ id: CAMPO_ID, nombre: x.meta.fundo, cuenta: "455" }];

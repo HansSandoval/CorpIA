@@ -3,6 +3,33 @@
  * Mientras no exista, `api/mock.ts` las arma desde `src/data`.
  */
 
+// ------------------------------------------------------------------------- auth
+// Fase 2, infraestructura ya construida pero NO exigida todavía en las rutas
+// existentes (`CampoAccessGuard` solo la aplica si `AUTH_ENFORCE=true` — ver
+// su comentario). El frontend hoy no tiene pantalla de login; activarlo sin
+// eso rompería la app en uso. `/auth/login` y `/auth/me` sí están montados y
+// funcionan si hay Postgres con usuarios sembrados.
+export type RolUsuario = "admin" | "jefe" | "operador";
+
+export interface UsuarioPublico {
+  id: string;
+  nombre: string;
+  email: string;
+  /** Rol por campo — vacío si no tiene acceso a ninguno. */
+  campos: { campoId: string; rol: RolUsuario }[];
+}
+
+export interface LoginInput {
+  email: string;
+  password: string;
+}
+
+export interface LoginResultado {
+  accessToken: string;
+  expiraEn: string; // ISO
+  usuario: UsuarioPublico;
+}
+
 export interface Campo {
   id: string;
   nombre: string;
@@ -90,7 +117,20 @@ export interface PlanSemana {
   riegoLargoDia: Record<string, number | null>; // bloqueId -> índice 0-6 o null
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>; // `${bloqueId}|${dia}` -> anotación
+  /**
+   * Horas de turno manual (personal en planta) por sector, editable entre
+   * 8-24. `null` = no se ha escrito a mano ese día — se usa
+   * `HORAS_DISPONIBLES_DEFECTO` (8h) para el cálculo de capacidad.
+   */
+  horasDisponiblesPorSector: Record<string, (number | null)[]>; // sector -> 7
   guardado: boolean; // ¿existe un plan guardado para esta semana?
+  /**
+   * Marca de tiempo de la última escritura (Postgres) — ausente en modo
+   * archivo/mock o si nunca se ha guardado. Aditivo: los clientes que no lo
+   * conocen lo ignoran sin problema. Se re-envía como `siVersion` en el PUT
+   * para bloqueo optimista (ver `PlanSemanaInput.siVersion`).
+   */
+  actualizadoEn?: string;
 }
 
 /** Cuerpo del PUT que guarda el plan (sin `dias`/`guardado`, que son derivados). */
@@ -104,7 +144,22 @@ export interface PlanSemanaInput {
   riegoLargoDia: Record<string, number | null>;
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
+  horasDisponiblesPorSector: Record<string, (number | null)[]>;
+  /**
+   * Bloqueo optimista opcional: el `actualizadoEn` que el cliente vio al
+   * leer. Si viene y no coincide con lo que hay en Postgres ahora mismo, el
+   * PUT responde 409 en vez de pisar un guardado más nuevo — protege contra
+   * dos pestañas/personas guardando la misma semana a la vez. Si se omite
+   * (clientes viejos), no se aplica el chequeo — compatible hacia atrás.
+   */
+  siVersion?: string;
 }
+
+/** Valor por defecto de horas disponibles (turno) cuando nadie lo ha escrito a mano. */
+export const HORAS_DISPONIBLES_DEFECTO = 8;
+
+/** Los 7 sectores de riego — fijos, no vienen de datos. */
+export const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
 
 export interface AutoPlanRequest {
   lunes: string;
@@ -277,6 +332,8 @@ export interface ProgramaDiario {
   guardado: boolean;
   /** Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado). */
   nota: string;
+  /** Igual que `PlanSemana.actualizadoEn` — aditivo, ver ahí. */
+  actualizadoEn?: string;
 }
 
 export interface ProgramaDiarioInput {
@@ -284,6 +341,8 @@ export interface ProgramaDiarioInput {
   /** Una entrada por turno de TURNOS_FIJOS (24), con lo que quedó asignado. */
   turnos: { orden: number; bloques: string[] }[];
   nota?: string;
+  /** Bloqueo optimista opcional — ver `PlanSemanaInput.siVersion`. */
+  siVersion?: string;
 }
 
 /** Texto por defecto de `nota` para un día que todavía no se ha guardado nunca. */

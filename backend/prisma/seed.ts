@@ -1,14 +1,20 @@
 /**
  * Seed de La Redonda desde `seed-data.json` (la foto del Excel).
  *
- *   npm run db:setup     # crea la base, aplica el esquema y siembra (todo junto)
+ *   npm run db:setup     # crea la base, aplica migraciones y siembra (todo junto)
  *   # o por pasos:
- *   npx prisma db push   # aplica schema.prisma a Postgres
+ *   npm run db:migrate   # aplica prisma/migrations a Postgres
  *   npm run seed
  *
  * Puebla: campo, plantillas (ORIENTE/CENTRO/PONIENTE) con sus 12 meses,
  * bloques (con plantilla por orientación), ETo histórico por año + config de
  * promedio, ayuda contextual, clima diario, registro de riego y caudalímetro.
+ *
+ * Idempotente y seguro de re-correr: el `campo` se hace `upsert` (no falla
+ * si ya existe) y solo se reimportan las tablas de REFERENCIA — nunca
+ * `plan_semana`/`plan_bloque_dia` (planificación real del usuario),
+ * `programa_diario*` ni `usuarios_campos` (cuentas). Reimportar el Excel no
+ * debe borrar trabajo real ni accesos.
  */
 import { PrismaClient } from "@prisma/client";
 import { readFileSync } from "node:fs";
@@ -48,31 +54,36 @@ async function main() {
 
   console.log(`Seed de ${data.meta.fundo}…`);
 
-  await prisma.$transaction([
-    prisma.planBloqueDia.deleteMany(),
-    prisma.planSemana.deleteMany(),
-    prisma.registroRiego.deleteMany(),
-    prisma.riegoEvento.deleteMany(),
-    prisma.caudalimetroMensual.deleteMany(),
-    prisma.climaDiario.deleteMany(),
-    prisma.etoHistoricoAnual.deleteMany(),
-    prisma.etoPlanConfig.deleteMany(),
-    prisma.ayudaContextual.deleteMany(),
-    prisma.bloque.deleteMany(),
-    prisma.plantillaRiegoMes.deleteMany(),
-    prisma.plantillaRiego.deleteMany(),
-    prisma.integracionCampo.deleteMany(),
-    prisma.usuarioCampo.deleteMany(),
-    prisma.campo.deleteMany(),
-  ]);
-
   const codigo = data.meta.fundo
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[̀-ͯ]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  const campo = await prisma.campo.create({ data: { codigo, nombre: data.meta.fundo } });
+  // `upsert`, no `create`: reimportar el Excel no debe fallar por unique
+  // constraint si el campo ya existe (re-correr el seed debe ser seguro).
+  const campo = await prisma.campo.upsert({
+    where: { codigo },
+    create: { codigo, nombre: data.meta.fundo },
+    update: { nombre: data.meta.fundo },
+  });
+
+  // Solo se borran/reimportan las tablas de REFERENCIA (lo que sale del
+  // Excel), y siempre acotado a `campoId` — nunca `campo.deleteMany()`, que
+  // arrastraría en cascada `plan_semana`/`programa_diario`/`usuarios_campos`
+  // también (protegidos o no).
+  await prisma.$transaction([
+    prisma.registroRiego.deleteMany({ where: { bloque: { campoId: campo.id } } }),
+    prisma.riegoEvento.deleteMany({ where: { bloque: { campoId: campo.id } } }),
+    prisma.caudalimetroMensual.deleteMany({ where: { bloque: { campoId: campo.id } } }),
+    prisma.climaDiario.deleteMany({ where: { campoId: campo.id } }),
+    prisma.etoHistoricoAnual.deleteMany({ where: { campoId: campo.id } }),
+    prisma.etoPlanConfig.deleteMany({ where: { campoId: campo.id } }),
+    prisma.ayudaContextual.deleteMany({ where: { campoId: campo.id } }),
+    prisma.bloque.deleteMany({ where: { campoId: campo.id } }),
+    prisma.plantillaRiegoMes.deleteMany({ where: { plantilla: { campoId: campo.id } } }),
+    prisma.plantillaRiego.deleteMany({ where: { campoId: campo.id } }),
+  ]);
 
   // Plantillas + meses
   const plantillaIdPorClave: Record<string, string> = {};

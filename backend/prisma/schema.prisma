@@ -343,6 +343,10 @@ model PlanSemana {
   et0            Json // teórico (histórico)
   et0Real        Json?    @map("et0_real") // medido de verdad; null = sin dato ("–")
   lluvia         Json
+  /// Horas de turno manual por sector (7 valores lun→dom, con nulls) — capacidad
+  /// vs. horas a regar. Pendiente de migración; `plan-store.ts` todavía no la
+  /// lee ni escribe (ver comentario ahí) — no sacar ese guard hasta aplicarla.
+  horasDisponiblesPorSector Json? @map("horas_disponibles_por_sector")
   actualizadoEn  DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
 
   campo  Campo           @relation(fields: [campoId], references: [id], onDelete: Cascade)

@@ -27,6 +27,7 @@ export function useAutoPlan(params: {
   const [bloquesSel, setBloquesSel] = useState<Set<string>>(new Set());
   const [conflicto, setConflicto] = useState<ResultadoSemana[] | null>(null);
   const [generando, setGenerando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setRango({ desde: semanas[0].dias[0], hasta: semanas[semanas.length - 1].dias[6] });
@@ -44,28 +45,34 @@ export function useAutoPlan(params: {
 
   const generar = async () => {
     setGenerando(true);
-    await Promise.all(semanas.map((s) => guardarAhora(s.lunes)));
-    const rs: ResultadoSemana[] = [];
-    for (const s of semanas) {
-      const p = planesRef.current[s.lunes];
-      if (!p) continue;
-      const esFrec = modoAuto === "frecuencia";
-      const res = await api.autoPlan(campoId, {
-        lunes: s.lunes,
-        modo: modoAuto,
-        frecuenciaDias,
-        desde: esFrec ? rango.desde : undefined,
-        hasta: esFrec ? rango.hasta : undefined,
-        bloques: esFrec && bloquesSel.size ? [...bloquesSel] : undefined,
-        horasActuales: p.horas,
-        origenActual: p.origen,
-      });
-      rs.push({ lunes: s.lunes, res });
+    setError(null);
+    try {
+      await Promise.all(semanas.map((s) => guardarAhora(s.lunes)));
+      const rs: ResultadoSemana[] = [];
+      for (const s of semanas) {
+        const p = planesRef.current[s.lunes];
+        if (!p) continue;
+        const esFrec = modoAuto === "frecuencia";
+        const res = await api.autoPlan(campoId, {
+          lunes: s.lunes,
+          modo: modoAuto,
+          frecuenciaDias,
+          desde: esFrec ? rango.desde : undefined,
+          hasta: esFrec ? rango.hasta : undefined,
+          bloques: esFrec && bloquesSel.size ? [...bloquesSel] : undefined,
+          horasActuales: p.horas,
+          origenActual: p.origen,
+        });
+        rs.push({ lunes: s.lunes, res });
+      }
+      setAutoAbierto(false);
+      if (rs.reduce((a, x) => a + x.res.conflictos.length, 0) > 0) setConflicto(rs);
+      else aplicarAuto(rs, "reemplazar");
+    } catch {
+      setError("No se pudo generar el plan automático — reintenta.");
+    } finally {
+      setGenerando(false);
     }
-    setGenerando(false);
-    setAutoAbierto(false);
-    if (rs.reduce((a, x) => a + x.res.conflictos.length, 0) > 0) setConflicto(rs);
-    else aplicarAuto(rs, "reemplazar");
   };
 
   /**
@@ -126,6 +133,7 @@ export function useAutoPlan(params: {
     conflicto,
     setConflicto,
     generando,
+    error,
     generar,
     aplicarAuto,
     vaciarRango,

@@ -3,6 +3,9 @@
  * Mientras no exista, `api/mock.ts` las arma desde `src/data`.
  */
 
+/** Los 7 sectores de riego — fijos, no vienen de datos. */
+export const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
+
 export interface Campo {
   id: string;
   nombre: string;
@@ -88,6 +91,12 @@ export interface PlanSemana {
   riegoLargoDia: Record<string, number | null>;
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
+  /**
+   * Horas de turno manual (personal en planta) por sector, editable entre
+   * 8-24. `null` = no se ha escrito a mano ese día — se usa `HORAS_DISPONIBLES_DEFECTO`
+   * (8h) para el cálculo de capacidad. Ver `capacidadSector` en `reposicion.ts`.
+   */
+  horasDisponiblesPorSector: Record<string, (number | null)[]>;
   guardado: boolean;
 }
 
@@ -101,7 +110,11 @@ export interface PlanSemanaInput {
   riegoLargoDia: Record<string, number | null>;
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
+  horasDisponiblesPorSector: Record<string, (number | null)[]>;
 }
+
+/** Valor por defecto de horas disponibles (turno) cuando nadie lo ha escrito a mano. */
+export const HORAS_DISPONIBLES_DEFECTO = 8;
 
 export interface AutoPlanRequest {
   lunes: string;

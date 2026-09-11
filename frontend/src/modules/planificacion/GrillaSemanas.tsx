@@ -6,8 +6,8 @@
  * calcula lo que hace falta para *dibujar* (reposición, alertas, filtro) y
  * arma el JSX. Ver PLANIFICACION_DISEÑO.md §7.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, ChevronLeft, ChevronRight, LineChart, Wand2, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Calendar, ChevronLeft, ChevronRight, LineChart, Users, Wand2, X } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { CodigoBloque, GhostButton, Meter } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
@@ -34,6 +34,7 @@ import {
   type Semana,
 } from "@/lib/semana";
 import { EtoHistoricoModal } from "./EtoHistoricoModal";
+import { CapacidadTurnosModal } from "./CapacidadTurnosModal";
 import { ProgramaDiarioPopover } from "./ProgramaDiarioPopover";
 import { nulos, SECTORES, type Grupo, type ResultadoSemana } from "./planUtils";
 import type { UsePlanesSemanaResult } from "./hooks/usePlanesSemana";
@@ -95,11 +96,12 @@ export function GrillaSemanas({
   largo: UseRiegoLargoResult;
   popovers: UseEdicionContextualResult;
 }) {
-  const { planes, cargando, setHora, setClima, setAnotacion } = plan;
+  const { planes, cargando, setHora, setClima, setHorasDisponibles, setAnotacion } = plan;
+  const [capacidadAbierto, setCapacidadAbierto] = useState(false);
   const {
     autoAbierto, setAutoAbierto, modoAuto, setModoAuto, frecuenciaDias, setFrecuenciaDias,
-    rango, setRango, bloquesSel, setBloquesSel, generar, generando, conflicto, setConflicto, aplicarAuto,
-    vaciarRango,
+    rango, setRango, bloquesSel, setBloquesSel, generar, generando, error: errorAuto, conflicto, setConflicto,
+    aplicarAuto, vaciarRango,
   } = auto;
   const { etoAbierto, setEtoAbierto, eto: etoValor, setEtoOverride } = eto;
   const { largoPorBloque, guardarRiegoLargo } = largo;
@@ -181,22 +183,53 @@ export function GrillaSemanas({
   // filtro de la grilla
   const [filtro, setFiltro] = useState<string>(""); // "" | "600".. | "largo" | "bajo" | "sobre"
   const [programaDiarioFecha, setProgramaDiarioFecha] = useState<string | null>(null);
-  // Bloques ya con horas>0 ese día en la grilla semanal, agrupados por
-  // sector — para arrancar "Programación diaria" ya relleno cuando el día
-  // no tiene un programa propio guardado (ver `ProgramaDiarioPopover`).
-  const bloquesPorSectorDia = useMemo(() => {
-    if (!programaDiarioFecha) return {};
-    const s = semanas.find((s) => s.dias.includes(programaDiarioFecha));
-    const p = s ? planes[s.lunes] : undefined;
-    if (!s || !p) return {};
-    const idx = s.dias.indexOf(programaDiarioFecha);
-    const out: Record<string, string[]> = {};
-    for (const b of bloques) {
-      const h = p.horas[b.id]?.[idx];
-      if (h != null && h > 0) (out[b.sector] ??= []).push(b.codigo);
-    }
-    return out;
-  }, [programaDiarioFecha, semanas, planes, bloques]);
+  // Bloques ya con horas>0 en la grilla semanal para una fecha cualquiera
+  // (no solo la abierta), agrupados por sector — para arrancar "Programación
+  // diaria" ya relleno cuando el día no tiene un programa propio guardado, y
+  // también para sembrar el día destino al mover un riego hacia otro día que
+  // tampoco tenga nada guardado todavía (ver `ProgramaDiarioPopover` /
+  // `useProgramaDiario`). Si la fecha cae en una semana no cargada, no hay
+  // nada que devolver — se sigue igual, solo que ese día arranca vacío.
+  const bloquesPorSectorFecha = useCallback(
+    (fecha: string): Record<string, string[]> => {
+      const s = semanas.find((s) => s.dias.includes(fecha));
+      const p = s ? planes[s.lunes] : undefined;
+      if (!s || !p) return {};
+      const idx = s.dias.indexOf(fecha);
+      const out: Record<string, string[]> = {};
+      for (const b of bloques) {
+        const h = p.horas[b.id]?.[idx];
+        if (h != null && h > 0) (out[b.sector] ??= []).push(b.codigo);
+      }
+      return out;
+    },
+    [semanas, planes, bloques],
+  );
+
+  /**
+   * Al mover un riego de un día a otro desde "Programación diaria", refleja
+   * el cambio en la planilla semanal: saca la hora del día de origen y la
+   * pone en el día destino (mismo bloque, mismo valor) — así ambas vistas
+   * quedan consistentes. Si el bloque no tenía hora en el día de origen (p.
+   * ej. se había agregado a mano solo en el diario) no hay nada que mover.
+   * Si alguna de las dos fechas cae fuera de las semanas cargadas, esa punta
+   * no se puede actualizar acá — el traspaso en programación diaria igual
+   * funciona, solo que esa semana no se ve reflejada hasta recargarla.
+   */
+  const moverBloqueEntreDiasSemanal = useCallback(
+    (codigo: string, deFecha: string, aFecha: string) => {
+      const bloque = bloques.find((b) => b.codigo === codigo);
+      const sOrigen = semanas.find((s) => s.dias.includes(deFecha));
+      if (!bloque || !sOrigen) return;
+      const idxOrigen = sOrigen.dias.indexOf(deFecha);
+      const valor = planes[sOrigen.lunes]?.horas[bloque.id]?.[idxOrigen] ?? null;
+      if (valor == null) return;
+      setHora(sOrigen.lunes, bloque.id, idxOrigen, null);
+      const sDestino = semanas.find((s) => s.dias.includes(aFecha));
+      if (sDestino) setHora(sDestino.lunes, bloque.id, sDestino.dias.indexOf(aFecha), valor);
+    },
+    [bloques, semanas, planes, setHora],
+  );
   const sectoresVista = useMemo(() => {
     if (!filtro) return sectores;
     if (/^\d/.test(filtro)) return sectores.filter((g) => g.sector === filtro);
@@ -214,6 +247,18 @@ export function GrillaSemanas({
       .filter((g) => g.bloques.length);
   }, [filtro, sectores, semanas, planes, alertaBloque]);
 
+  // Fila de teclado (data-r) continua entre TODOS los sectores visibles, no
+  // por sector — si no, al llegar al último bloque de un sector, ↓ no
+  // encontraba la fila siguiente (el índice saltaba de sector a sector) y el
+  // navegador terminaba restándole al valor con la flecha, en vez de bajar
+  // al bloque de abajo. Ver `onKeyGrid`.
+  const filaIndexPorBloque = useMemo(() => {
+    const m = new Map<string, number>();
+    let i = 0;
+    for (const g of sectoresVista) for (const b of g.bloques) m.set(b.id, i++);
+    return m;
+  }, [sectoresVista]);
+
   const gridRef = useRef<HTMLDivElement>(null);
   // Input de fecha nativo (invisible) para saltar directo a un mes/año — su
   // propio selector del navegador ya resuelve la navegación año a año, sin
@@ -224,20 +269,39 @@ export function GrillaSemanas({
     const r = Number(el.dataset.r);
     const c = Number(el.dataset.c);
     if (Number.isNaN(r) || Number.isNaN(c)) return;
-    const move = (dr: number, dc: number) => {
-      const next = gridRef.current?.querySelector<HTMLInputElement>(
-        `input[data-r="${r + dr}"][data-c="${c + dc}"]`,
-      );
-      if (next) {
-        e.preventDefault();
-        next.focus();
-        next.select();
-      }
+    /** Va a (rr,cc) si hay una celda ahí; devuelve si encontró. */
+    const ir = (rr: number, cc: number): boolean => {
+      const next = gridRef.current?.querySelector<HTMLInputElement>(`input[data-r="${rr}"][data-c="${cc}"]`);
+      if (!next) return false;
+      e.preventDefault();
+      next.focus();
+      next.select();
+      return true;
     };
-    if (e.key === "ArrowDown" || e.key === "Enter") move(1, 0);
-    else if (e.key === "ArrowUp") move(-1, 0);
-    else if (e.key === "ArrowRight" && el.selectionStart === el.value.length) move(0, 1);
-    else if (e.key === "ArrowLeft" && el.selectionStart === 0) move(0, -1);
+    if (e.key === "ArrowDown" || e.key === "Enter") {
+      // Si no hay fila de abajo, igual hay que frenar la flecha nativa — si
+      // no, en un <input type="number"> ArrowDown/Up le RESTA/SUMA el paso
+      // al valor en vez de no hacer nada.
+      if (!ir(r + 1, c)) e.preventDefault();
+    } else if (e.key === "ArrowUp") {
+      if (!ir(r - 1, c)) e.preventDefault();
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      // Como en Excel: siempre a la celda vecina (no hace falta que el
+      // cursor esté en una punta del texto), y al llegar al último/primer
+      // día de la semana, sigue en el primer/último día de la semana
+      // siguiente/anterior en vez de quedarse pegado ahí.
+      const di = c % COLS_SEM;
+      const wi = Math.floor(c / COLS_SEM);
+      const destino =
+        e.key === "ArrowRight"
+          ? di === 6
+            ? (wi + 1) * COLS_SEM // primer día de la semana siguiente
+            : c + 1
+          : di === 0
+            ? wi * COLS_SEM - 2 // último día de la semana anterior: (wi-1)*COLS_SEM + 6
+            : c - 1;
+      ir(r, destino);
+    }
   };
 
   const mesActual = Number(base.dias[3].slice(5, 7));
@@ -352,12 +416,16 @@ export function GrillaSemanas({
                 onGenerar={generar}
                 onVaciarRango={vaciarRango}
                 generando={generando}
+                error={errorAuto}
                 onCerrar={() => setAutoAbierto(false)}
               />
             )}
           </div>
           <BtnAccion onClick={() => setEtoAbierto(true)}>
             <LineChart size={13} /> ETo histórico
+          </BtnAccion>
+          <BtnAccion onClick={() => setCapacidadAbierto(true)}>
+            <Users size={13} /> capacidad de turnos
           </BtnAccion>
         </div>
 
@@ -605,7 +673,7 @@ export function GrillaSemanas({
                           const origen = p.origen[b.id] ?? nulos<OrigenCelda | null>();
                           const largoDia = p.riegoLargoDia[b.id] ?? null;
                           const fila = filasPorSemana[s.lunes]?.get(b.id);
-                          const rowIdx = SECTORES.indexOf(g.sector) * 100 + ri;
+                          const rowIdx = filaIndexPorBloque.get(b.id) ?? ri;
                           return [
                             ...horas.map((h, di) => {
                               const anot = p.anotaciones[`${b.id}|${di}`];
@@ -784,6 +852,16 @@ export function GrillaSemanas({
         />
       )}
 
+      {capacidadAbierto && (
+        <CapacidadTurnosModal
+          semanas={semanas}
+          sectores={sectores}
+          planes={planes}
+          setHorasDisponibles={setHorasDisponibles}
+          onCerrar={() => setCapacidadAbierto(false)}
+        />
+      )}
+
       {menuSemana && (
         <MenuSemana
           x={menuSemana.x}
@@ -831,7 +909,8 @@ export function GrillaSemanas({
           fecha={programaDiarioFecha}
           bloques={bloques}
           sectores={sectores}
-          bloquesPorSectorDia={bloquesPorSectorDia}
+          bloquesPorSectorFecha={bloquesPorSectorFecha}
+          onMoverEntreDias={moverBloqueEntreDiasSemanal}
           onCerrar={() => setProgramaDiarioFecha(null)}
         />
       )}
@@ -1303,6 +1382,7 @@ function AutoPopover({
   onGenerar,
   onVaciarRango,
   generando,
+  error,
   onCerrar,
 }: {
   modo: ModoAuto;
@@ -1317,6 +1397,7 @@ function AutoPopover({
   onGenerar: () => void;
   onVaciarRango: () => void;
   generando: boolean;
+  error: string | null;
   onCerrar: () => void;
 }) {
   const total = sectores.reduce((a, g) => a + g.bloques.length, 0);
@@ -1527,6 +1608,10 @@ function AutoPopover({
           Conserva los riegos ya registrados; si hay celdas escritas a mano, pregunta antes de
           reemplazarlas.
         </p>
+
+        {error && (
+          <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.alert, margin: "0 0 10px" }}>{error}</p>
+        )}
 
         <button
           onClick={onGenerar}

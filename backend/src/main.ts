@@ -1,15 +1,10 @@
 import { NestFactory } from "@nestjs/core";
-import { Logger, ValidationPipe } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import { AppModule } from "./app.module";
+import { configurarApp } from "./configurar-app";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  app.setGlobalPrefix("");
-  app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
-  app.enableCors({
-    origin: process.env.CORS_ORIGIN?.split(",") ?? "http://localhost:5173",
-  });
+  const app = configurarApp(await NestFactory.create(AppModule));
 
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);

@@ -10,7 +10,7 @@ no adivinado. Los puntos que sacó ese archivo y que cambian el diseño:
       Volumen de riego (m³)     5-{zoneId}-6
       Precipitación de riego    5-{zoneId}-7   ← mm APLICADOS por el riego
       Sensor real               1-{sensorId}   ← aquí vive el pluviómetro
-* ⚠ En esta API "precipitation" es el **agua aplicada por el riego**, NO la lluvia.
+* En esta API "precipitation" es el **agua aplicada por el riego**, NO la lluvia.
   La lluvia es un sensor real y su id hay que descubrirlo (`--descubrir`).
 * Los timestamps van **sin la Z final** y están en la **zona horaria del fundo**.
 * Tope de **180 días** por consulta de datos y de **6 MiB** por respuesta (gzip).

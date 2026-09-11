@@ -3,6 +3,7 @@
  * `planificacion/hooks/` y `GrillaSemanas`. Sin JSX, sin estado — solo forma
  * de datos (ver PLANIFICACION_DISEÑO.md §4.1).
  */
+import { SECTORES } from "@/api";
 import type {
   AutoPlanResultado,
   Bloque,
@@ -11,7 +12,7 @@ import type {
   PlanSemanaInput,
 } from "@/api";
 
-export const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
+export { SECTORES };
 
 export const nulos = <T = number | null>(): T[] => new Array(7).fill(null) as T[];
 
@@ -28,6 +29,7 @@ export const aInput = (p: PlanSemana): PlanSemanaInput => ({
   riegoLargoDia: p.riegoLargoDia,
   config: p.config,
   anotaciones: p.anotaciones,
+  horasDisponiblesPorSector: p.horasDisponiblesPorSector,
 });
 
 export function mergeAuto(

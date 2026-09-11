@@ -1,0 +1,9 @@
+/* Sin flechas de spinner en los inputs numéricos de la planilla — se navega
+   con las flechas del teclado entre celdas, no para subir/bajar el valor.
+   `MozAppearance: "textfield"` en línea ya las saca en Firefox; esto cubre
+   Chrome/Edge/Safari (WebKit), que no tienen equivalente por CSS inline. */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}

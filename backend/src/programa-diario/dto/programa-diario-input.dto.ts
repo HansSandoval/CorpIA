@@ -1,0 +1,50 @@
+import { Type } from "class-transformer";
+import { ArrayMaxSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from "class-validator";
+import { TURNOS_FIJOS } from "../../contracts";
+import { IsIsoDate } from "../../common/validators/dominio.validators";
+
+const ORDEN_MAX = TURNOS_FIJOS.length - 1;
+const SECTORES_MAX = 20; // holgado; hoy son 7 (`SECTORES` en contracts)
+const BLOQUES_MAX_POR_TURNO = SECTORES_MAX; // a lo más 1 bloque por sector
+
+export class ProgramaDiarioTurnoInputDto {
+  @IsInt()
+  @Min(0)
+  @Max(ORDEN_MAX)
+  orden!: number;
+
+  @IsArray()
+  @ArrayMaxSize(BLOQUES_MAX_POR_TURNO)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  bloques!: string[];
+}
+
+/** Cuerpo del `PUT /campos/:campoId/programa-diario`. */
+export class ProgramaDiarioInputDto {
+  @IsIsoDate()
+  fecha!: string;
+
+  @IsArray()
+  @ArrayMaxSize(TURNOS_FIJOS.length)
+  @ValidateNested({ each: true })
+  @Type(() => ProgramaDiarioTurnoInputDto)
+  turnos!: ProgramaDiarioTurnoInputDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  nota?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  siVersion?: string;
+}
+
+/** `GET /campos/:campoId/programa-diario?fecha=`. */
+export class FechaQueryDto {
+  @IsIsoDate()
+  fecha!: string;
+}
