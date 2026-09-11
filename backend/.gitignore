@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+*.log
+.DS_Store
+
+# Persistencia local de Fase 1 (planes, overrides de ETo y ayuda contextual).
+# En Fase 2 esto vive en Postgres. Ver PLANIFICACION_DISEÑO.md §4.
+.data

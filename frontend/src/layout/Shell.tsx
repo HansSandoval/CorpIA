@@ -1,0 +1,61 @@
+import type { ReactNode } from "react";
+import { FONT_DISPLAY, FONT_MONO, T } from "@/design/tokens";
+import { useCampo } from "@/context/CampoProvider";
+
+export function Shell({
+  titulo,
+  right,
+  children,
+  ancho = "normal",
+}: {
+  titulo: string;
+  right?: ReactNode;
+  children: ReactNode;
+  /** "completo" = sin tope de ancho, para vistas de grilla densa. */
+  ancho?: "normal" | "completo";
+}) {
+  const { campo, bloques } = useCampo();
+  const superficie = bloques.reduce((a, b) => a + (b.superficieHa ?? 0), 0);
+
+  return (
+    <main
+      style={{
+        flex: 1,
+        padding: "22px 28px 48px",
+        maxWidth: ancho === "completo" ? "none" : 1240,
+        minWidth: 0,
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: 16,
+          marginBottom: 18,
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <h1
+            style={{
+              margin: 0,
+              fontFamily: FONT_DISPLAY,
+              fontSize: 22,
+              fontWeight: 700,
+              letterSpacing: -0.2,
+              color: T.ink,
+            }}
+          >
+            {titulo}
+          </h1>
+          <div style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.muted, marginTop: 4 }}>
+            {campo?.nombre ?? "—"} · {superficie.toFixed(1)} ha · {bloques.length} bloques
+          </div>
+        </div>
+        {right}
+      </div>
+      {children}
+    </main>
+  );
+}

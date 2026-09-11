@@ -1,0 +1,387 @@
+/**
+ * Persistencia de lo que edita el usuario en Planificación: el plan de cada
+ * semana, los overrides de ETo histórico y la ayuda contextual.
+ *
+ * Dos backends, elegidos en caliente:
+ *   - Postgres (Prisma) si hay conexión — `plan_semana` + `plan_bloque_dia`,
+ *     `eto_historico_anual` + `eto_plan_config`, `ayuda_contextual`.
+ *   - si no, JSON bajo `backend/.data/` (Fase 1 sin base).
+ * El fallback a archivo hace que la app funcione aunque Postgres no esté.
+ * Ver PLANIFICACION_DISEÑO.md §4 y §6.
+ */
+import { Injectable, Logger } from "@nestjs/common";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { PrismaService } from "../prisma/prisma.service";
+import type { RiegoLargoOverrideValor } from "../datos/mappers";
+import type {
+  AnotacionCelda,
+  ColorCelda,
+  ConfigAuto,
+  ModoAuto,
+  OrigenCelda,
+} from "../contracts";
+
+export interface PlanGuardado {
+  et0: (number | null)[];
+  et0Real: (number | null)[];
+  lluvia: (number | null)[];
+  horas: Record<string, (number | null)[]>;
+  origen: Record<string, (OrigenCelda | null)[]>;
+  riegoLargoDia: Record<string, number | null>;
+  config: ConfigAuto;
+  anotaciones: Record<string, AnotacionCelda>;
+}
+
+export interface EtoOverrides {
+  /** "YYYY-MM" -> valor (null = sin dato ese año). */
+  valores: Record<string, number | null>;
+  aniosPromedio: number[] | null; // null = default (todos >= 2023)
+}
+
+export interface AyudaOverrides {
+  /** "ZONA-MES" -> texto. */
+  textos: Record<string, string>;
+}
+
+const RAIZ = join(__dirname, "..", "..", ".data");
+const claveArchivo = (s: string) => s.replace(/[^\w.-]/g, "_");
+const nulos = <T>(): T[] => new Array(7).fill(null) as T[];
+const a7 = <T>(v: unknown): (T | null)[] => {
+  const arr = Array.isArray(v) ? (v as (T | null)[]) : [];
+  return Array.from({ length: 7 }, (_, i) => arr[i] ?? null);
+};
+
+@Injectable()
+export class PlanStore {
+  private readonly log = new Logger(PlanStore.name);
+  private prismaOk: boolean | null = null;
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async conPrisma(): Promise<boolean> {
+    if (this.prismaOk !== null) return this.prismaOk;
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      this.prismaOk = true;
+      this.log.log("Planificación: persistiendo en Postgres");
+    } catch {
+      this.prismaOk = false;
+      this.log.log("Planificación: persistiendo en archivo (.data/) — sin Postgres");
+    }
+    return this.prismaOk;
+  }
+
+  /** UUID del campo a partir de su código estable (ej. "la-redonda"). */
+  private async campoUuid(campoId: string): Promise<string | null> {
+    const campo =
+      (await this.prisma.campo.findUnique({ where: { codigo: campoId } })) ??
+      (await this.prisma.campo.findFirst());
+    return campo?.id ?? null;
+  }
+
+  // --- archivo -----------------------------------------------------------------
+  private leerArchivo<T>(rel: string, fallback: T): T {
+    try {
+      const ruta = join(RAIZ, rel);
+      if (!existsSync(ruta)) return fallback;
+      return JSON.parse(readFileSync(ruta, "utf-8")) as T;
+    } catch (err) {
+      this.log.warn(`No se pudo leer ${rel}: ${(err as Error).message}`);
+      return fallback;
+    }
+  }
+  private escribirArchivo(rel: string, data: unknown): void {
+    const ruta = join(RAIZ, rel);
+    mkdirSync(dirname(ruta), { recursive: true });
+    writeFileSync(ruta, JSON.stringify(data, null, 2), "utf-8");
+  }
+  private archivoPlan = (campoId: string, lunes: string) =>
+    join("planes", `${claveArchivo(campoId)}__${claveArchivo(lunes)}.json`);
+
+  // ------------------------------------------------------------- plan semana
+  async leerPlan(campoId: string, lunes: string): Promise<PlanGuardado | null> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) return this.leerPlanPrisma(uuid, lunes);
+    }
+    return this.leerArchivo<PlanGuardado | null>(this.archivoPlan(campoId, lunes), null);
+  }
+
+  async guardarPlan(campoId: string, lunes: string, plan: PlanGuardado): Promise<void> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) return this.guardarPlanPrisma(uuid, lunes, plan);
+    }
+    this.escribirArchivo(this.archivoPlan(campoId, lunes), plan);
+  }
+
+  private async leerPlanPrisma(campoUuid: string, lunes: string): Promise<PlanGuardado | null> {
+    const header = await this.prisma.planSemana.findUnique({
+      where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
+      include: { celdas: { include: { bloque: { select: { codigo: true } } } } },
+    });
+    if (!header) return null;
+
+    const horas: Record<string, (number | null)[]> = {};
+    const origen: Record<string, (OrigenCelda | null)[]> = {};
+    const riegoLargoDia: Record<string, number | null> = {};
+    const anotaciones: Record<string, AnotacionCelda> = {};
+
+    for (const c of header.celdas) {
+      const code = c.bloque.codigo;
+      (horas[code] ??= nulos())[c.dia] = c.horas != null ? Number(c.horas) : null;
+      (origen[code] ??= nulos<OrigenCelda | null>())[c.dia] = (c.origen as OrigenCelda) ?? null;
+      if (c.riegoLargo) riegoLargoDia[code] = c.dia;
+      if (c.color || c.nota) {
+        anotaciones[`${code}|${c.dia}`] = { color: (c.color as ColorCelda) ?? null, nota: c.nota };
+      }
+    }
+
+    return {
+      et0: a7<number>(header.et0),
+      et0Real: a7<number>(header.et0Real),
+      lluvia: a7<number>(header.lluvia),
+      horas,
+      origen,
+      riegoLargoDia,
+      config: { modo: header.modo as ModoAuto, frecuenciaDias: header.frecuenciaDias },
+      anotaciones,
+    };
+  }
+
+  private async guardarPlanPrisma(
+    campoUuid: string,
+    lunes: string,
+    plan: PlanGuardado,
+  ): Promise<void> {
+    const bloques = await this.prisma.bloque.findMany({
+      where: { campoId: campoUuid },
+      select: { id: true, codigo: true },
+    });
+    const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
+
+    const header = await this.prisma.planSemana.upsert({
+      where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
+      create: {
+        campoId: campoUuid,
+        lunes: new Date(lunes),
+        modo: plan.config.modo,
+        frecuenciaDias: plan.config.frecuenciaDias,
+        et0: plan.et0,
+        et0Real: plan.et0Real,
+        lluvia: plan.lluvia,
+      },
+      update: {
+        modo: plan.config.modo,
+        frecuenciaDias: plan.config.frecuenciaDias,
+        et0: plan.et0,
+        et0Real: plan.et0Real,
+        lluvia: plan.lluvia,
+      },
+    });
+
+    // Todas las (code, dia) con algún contenido.
+    const claves = new Set<string>();
+    for (const code of Object.keys(plan.horas)) {
+      for (let d = 0; d < 7; d++) claves.add(`${code}|${d}`);
+    }
+    for (const k of Object.keys(plan.anotaciones)) claves.add(k);
+    for (const [code, d] of Object.entries(plan.riegoLargoDia)) {
+      if (d != null) claves.add(`${code}|${d}`);
+    }
+
+    const celdas: {
+      planId: string;
+      bloqueId: string;
+      dia: number;
+      horas: number | null;
+      origen: string | null;
+      riegoLargo: boolean;
+      color: string | null;
+      nota: string;
+    }[] = [];
+
+    for (const clave of claves) {
+      const i = clave.lastIndexOf("|");
+      const code = clave.slice(0, i);
+      const dia = Number(clave.slice(i + 1));
+      const bloqueId = uuidByCode.get(code);
+      if (!bloqueId || Number.isNaN(dia)) continue;
+
+      const h = plan.horas[code]?.[dia] ?? null;
+      const o = plan.origen[code]?.[dia] ?? null;
+      const rl = plan.riegoLargoDia[code] === dia;
+      const anot = plan.anotaciones[clave];
+      const color = anot?.color ?? null;
+      const nota = anot?.nota ?? "";
+
+      if (h == null && o == null && !rl && !color && !nota) continue;
+      celdas.push({ planId: header.id, bloqueId, dia, horas: h, origen: o, riegoLargo: rl, color, nota });
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.planBloqueDia.deleteMany({ where: { planId: header.id } }),
+      ...(celdas.length ? [this.prisma.planBloqueDia.createMany({ data: celdas })] : []),
+    ]);
+  }
+
+  // ---------------------------------------------------------- ETo histórico
+  async leerEto(campoId: string): Promise<EtoOverrides> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        const [filas, cfg] = await Promise.all([
+          this.prisma.etoHistoricoAnual.findMany({ where: { campoId: uuid } }),
+          this.prisma.etoPlanConfig.findUnique({ where: { campoId: uuid } }),
+        ]);
+        const valores: Record<string, number | null> = {};
+        for (const f of filas) {
+          valores[`${f.anio}-${String(f.mes).padStart(2, "0")}`] = Number(f.etoMm);
+        }
+        return {
+          valores,
+          aniosPromedio: cfg && cfg.aniosPromedio.length ? cfg.aniosPromedio : null,
+        };
+      }
+    }
+    return this.leerArchivo<EtoOverrides>(join("eto-historico", `${claveArchivo(campoId)}.json`), {
+      valores: {},
+      aniosPromedio: null,
+    });
+  }
+
+  async guardarEto(campoId: string, ov: EtoOverrides): Promise<void> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        for (const [key, val] of Object.entries(ov.valores)) {
+          const [anio, mes] = key.split("-").map(Number);
+          if (val == null) {
+            await this.prisma.etoHistoricoAnual.deleteMany({ where: { campoId: uuid, anio, mes } });
+          } else {
+            await this.prisma.etoHistoricoAnual.upsert({
+              where: { campoId_anio_mes: { campoId: uuid, anio, mes } },
+              create: { campoId: uuid, anio, mes, etoMm: val },
+              update: { etoMm: val },
+            });
+          }
+        }
+        if (ov.aniosPromedio) {
+          await this.prisma.etoPlanConfig.upsert({
+            where: { campoId: uuid },
+            create: { campoId: uuid, aniosPromedio: ov.aniosPromedio },
+            update: { aniosPromedio: ov.aniosPromedio },
+          });
+        }
+        return;
+      }
+    }
+    this.escribirArchivo(join("eto-historico", `${claveArchivo(campoId)}.json`), ov);
+  }
+
+  // -------------------------------------------------------- ayuda contextual
+  async leerAyuda(campoId: string): Promise<AyudaOverrides> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        const filas = await this.prisma.ayudaContextual.findMany({ where: { campoId: uuid } });
+        const textos: Record<string, string> = {};
+        for (const f of filas) textos[`${f.zona}-${f.mes}`] = f.texto;
+        return { textos };
+      }
+    }
+    return this.leerArchivo<AyudaOverrides>(join("ayuda", `${claveArchivo(campoId)}.json`), {
+      textos: {},
+    });
+  }
+
+  async guardarAyuda(campoId: string, ov: AyudaOverrides): Promise<void> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        for (const [key, texto] of Object.entries(ov.textos)) {
+          const i = key.lastIndexOf("-");
+          const zona = key.slice(0, i);
+          const mes = Number(key.slice(i + 1));
+          await this.prisma.ayudaContextual.upsert({
+            where: { campoId_zona_mes: { campoId: uuid, zona, mes } },
+            create: { campoId: uuid, zona, mes, texto },
+            update: { texto },
+          });
+        }
+        return;
+      }
+    }
+    this.escribirArchivo(join("ayuda", `${claveArchivo(campoId)}.json`), ov);
+  }
+
+  // ------------------------------------------------------------- riego largo
+  /** bloqueId (código) -> override manual (ver `RiegoLargoOverrideValor`). */
+  async leerRiegoLargo(campoId: string): Promise<Record<string, RiegoLargoOverrideValor>> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        const filas = await this.prisma.riegoLargoOverride.findMany({
+          where: { campoId: uuid },
+          include: { bloque: { select: { codigo: true } } },
+        });
+        const out: Record<string, RiegoLargoOverrideValor> = {};
+        for (const f of filas) {
+          out[f.bloque.codigo] = {
+            proximo: f.proximo ? f.proximo.toISOString().slice(0, 10) : null,
+            frecuenciaDias: f.frecuenciaDias,
+          };
+        }
+        return out;
+      }
+    }
+    return this.leerArchivo<Record<string, RiegoLargoOverrideValor>>(
+      join("riego-largo", `${claveArchivo(campoId)}.json`),
+      {},
+    );
+  }
+
+  /**
+   * Aplica un patch parcial: una clave ausente en `patch` deja ese campo
+   * como estaba, `null` explícito lo borra (vuelve al calculado/default). Si
+   * después de aplicarlo ambos campos quedan en null, se borra la fila.
+   */
+  async guardarRiegoLargo(campoId: string, bloqueId: string, patch: RiegoLargoOverrideValor): Promise<void> {
+    if (await this.conPrisma()) {
+      const uuid = await this.campoUuid(campoId);
+      if (uuid) {
+        const bloque = await this.prisma.bloque.findUnique({
+          where: { campoId_codigo: { campoId: uuid, codigo: bloqueId } },
+          select: { id: true },
+        });
+        if (!bloque) return;
+        const actual = await this.prisma.riegoLargoOverride.findUnique({
+          where: { campoId_bloqueId: { campoId: uuid, bloqueId: bloque.id } },
+        });
+        const proximo = "proximo" in patch ? patch.proximo ?? null : (actual?.proximo?.toISOString().slice(0, 10) ?? null);
+        const frecuenciaDias = "frecuenciaDias" in patch ? patch.frecuenciaDias ?? null : (actual?.frecuenciaDias ?? null);
+        if (proximo == null && frecuenciaDias == null) {
+          await this.prisma.riegoLargoOverride
+            .delete({ where: { campoId_bloqueId: { campoId: uuid, bloqueId: bloque.id } } })
+            .catch(() => undefined);
+        } else {
+          await this.prisma.riegoLargoOverride.upsert({
+            where: { campoId_bloqueId: { campoId: uuid, bloqueId: bloque.id } },
+            create: { campoId: uuid, bloqueId: bloque.id, proximo: proximo ? new Date(proximo) : null, frecuenciaDias },
+            update: { proximo: proximo ? new Date(proximo) : null, frecuenciaDias },
+          });
+        }
+        return;
+      }
+    }
+    const rel = join("riego-largo", `${claveArchivo(campoId)}.json`);
+    const ov = this.leerArchivo<Record<string, RiegoLargoOverrideValor>>(rel, {});
+    const actual = ov[bloqueId] ?? {};
+    const proximo = "proximo" in patch ? patch.proximo ?? null : (actual.proximo ?? null);
+    const frecuenciaDias = "frecuenciaDias" in patch ? patch.frecuenciaDias ?? null : (actual.frecuenciaDias ?? null);
+    if (proximo == null && frecuenciaDias == null) delete ov[bloqueId];
+    else ov[bloqueId] = { proximo, frecuenciaDias };
+    this.escribirArchivo(rel, ov);
+  }
+}

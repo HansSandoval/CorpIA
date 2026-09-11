@@ -1,0 +1,16 @@
+{
+  "_nota": "Configuracion de la conexion a WiseConn / DropControl. La API KEY NO va aqui: esta carpeta se sincroniza a OneDrive. La clave vive en el Administrador de credenciales de Windows (ver core/wiseconn.py --guardar-clave).",
+
+  "_fundo": "La Redonda, cuenta 455 (Corpora Agricola). Zona horaria America/Santiago (GMT-4): los timestamps de la API ya vienen en hora de campo.",
+  "farm_id": 2009,
+
+  "_zona_clima": "De donde salen ETo y lluvia. En La Redonda solo DOS zonas tienen Et0: 21812 (Estacion Meteorologica) y 249479 (EM Proyecto PT). Las zonas de paltos solo tienen Etc, no Et0. Verificado contra la planilla: el ETo de 21812 coincide con lo escrito a mano en la hoja Semana 30 con menos de 0,005 mm de diferencia.",
+  "zona_clima": 21812,
+
+  "_pluviometro": "Hay DOS pluviometros: 1-93916 (Sector 1, zona 21812) y 1-630095 (EM Proyecto, zona 249479). Se usa el de la zona_clima. CONFIRMAR con el fundo cual es el oficial.",
+
+  "_zonas_riego": "DropControl solo tiene 3 zonas de cultivo con sensores, no los 46 bloques. Ver config/zonas.json.",
+
+  "_tolerancia": "Diferencia en horas a partir de la cual se marca discrepancia entre el ICC y DropControl. 0,25 h = 15 min.",
+  "tolerancia_contraste_h": 0.25
+}

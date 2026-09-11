@@ -1,0 +1,638 @@
+/**
+ * Implementación mock de la API — arma los DTOs desde `src/data/excel-data.json`.
+ * Cuando el backend NestJS devuelva los mismos DTOs, `api/index.ts` deja de
+ * llamar acá.
+ */
+import { EXCEL, MES_NUM, NUM_MES } from "@/data/excel";
+import { diasEntre, semanaDe, sumarDias } from "@/lib/semana";
+import { calcularSemana } from "@/lib/reposicion";
+import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
+import { generarProgramaDiario } from "@/lib/programaDiario";
+import { NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "./types";
+import {
+  guardarAyuda,
+  guardarEto,
+  guardarPlan,
+  guardarProgramaDiario,
+  guardarRiegoLargo,
+  leerAyuda,
+  leerEto,
+  leerPlan,
+  leerProgramaDiario,
+  leerRiegoLargo,
+  type PlanGuardado,
+} from "@/lib/planStore";
+import type {
+  AutoPlanRequest,
+  AutoPlanResultado,
+  AyudaContextual,
+  Bloque,
+  Campo,
+  CaudalimetroMes,
+  ClimaDia,
+  EtoHistorico,
+  EtoHistoricoInput,
+  EtoHistoricoMes,
+  Plantilla,
+  PlanSemana,
+  PlanSemanaInput,
+  ProgramaDiario,
+  ProgramaDiarioAutoRequest,
+  ProgramaDiarioAutoResultado,
+  ProgramaDiarioInput,
+  RegistroDia,
+  RegistroMes,
+  ResumenCampo,
+  RiegoLargoBloque,
+  SemanaDatos,
+} from "./types";
+
+const CAMPO_ID = "la-redonda";
+const CICLO_LARGO = EXCEL.meta.dias_ciclo_riego_largo || 15;
+const hoy = () => new Date().toISOString().slice(0, 10);
+
+// ---------------------------------------------------------------- campos
+export function mockCampos(): Campo[] {
+  return [{ id: CAMPO_ID, nombre: EXCEL.meta.fundo, cuenta: "455" }];
+}
+
+// --------------------------------------------------------------- bloques
+export function mockBloques(campoId = CAMPO_ID): Bloque[] {
+  return EXCEL.bloques.map((b) => ({
+    id: b.codigo,
+    codigo: b.codigo,
+    campoId,
+    sector: b.sector,
+    orientacion: b.orientacion === "O" ? "O" : "P",
+    especie: b.especie,
+    variedad: b.variedad,
+    anioPlantacion: b.anio_plantacion,
+    superficieHa: b.superficie_ha,
+    ppSistemaMmh: b.pp_sistema_mmh,
+    horasNormales: b.horas_normales,
+    mmPorRiego: b.mm_por_riego,
+    caudalLs: b.caudal_lts_seg,
+  }));
+}
+
+// ------------------------------------------------------------ plantillas
+export function mockPlantillas(campoId = CAMPO_ID): Plantilla[] {
+  return (["ORIENTE", "CENTRO", "PONIENTE"] as const).map((k) => {
+    const p = EXCEL.plantillas[k];
+    return {
+      id: k,
+      campoId,
+      nombre: p.nombre || k,
+      meses: p.meses.map((m) => ({
+        mes: m.mes,
+        mesNum: MES_NUM[m.mes] ?? 0,
+        estadoFenologico: m.estado_fenologico,
+        pctReposicion: m.pct_reposicion ?? 0,
+        mmRiego: m.mm_riego_ha ?? 5.34,
+        riegosLargos: m.riegos_largos,
+        etoHistorico: m.et_prom_2023_25,
+      })),
+    };
+  });
+}
+
+// ----------------------------------------------------- ETo histórico mes
+export function mockEtoHistorico(): EtoHistoricoMes[] {
+  return EXCEL.eto_historico_mensual.map((row) => {
+    const porAnio: Record<string, number | null> = {};
+    let promedio: number | null = null;
+    for (const [k, v] of Object.entries(row)) {
+      if (k === "mes") continue;
+      if (k === "promedio") promedio = typeof v === "number" ? v : null;
+      else porAnio[k] = typeof v === "number" ? v : null;
+    }
+    return { mes: row.mes, mesNum: MES_NUM[row.mes] ?? 0, porAnio, promedio };
+  });
+}
+
+// ETo diaria aproximada de referencia (promedio mensual histórico ÷ días del mes).
+function etoRefDia(iso: string): number | null {
+  const [y, m] = iso.split("-").map(Number);
+  const prom = mockEtoHistorico().find((e) => e.mesNum === m)?.promedio ?? null;
+  if (prom == null) return null;
+  const dias = new Date(y, m, 0).getDate();
+  return Math.round((prom / dias) * 100) / 100;
+}
+
+// ----------------------------------------------- datos de una semana
+/**
+ * `et0` es el teórico (siempre el histórico); `et0Real` es lo medido de
+ * verdad, hoy desde `clima_diario` del Excel, más adelante desde WiseConn/
+ * DropControl (Fase 2, mismo shape). Sin dato = null ("–" en pantalla).
+ */
+export function mockSemanaDatos(lunesIso: string): SemanaDatos {
+  const { dias } = semanaDe(lunesIso);
+  const { et0, preci } = EXCEL.clima_diario;
+
+  const et0Sem = dias.map((d) => etoRefDia(d));
+  // `0` en la serie del Excel es su forma de decir "sin dato" (ver mockClimaDiario
+  // más abajo, mismo criterio) — por eso `||` y no `??`.
+  const et0RealSem = dias.map((d) => et0[d] || null);
+  const lluviaSem = dias.map((d) => preci[d] ?? 0);
+
+  const horas: Record<string, (number | null)[]> = {};
+  for (const b of EXCEL.bloques) {
+    const serie = EXCEL.registro_diario[b.codigo] ?? {};
+    horas[b.codigo] = dias.map((d) => (d in serie ? serie[d] : null));
+  }
+
+  return { lunes: dias[0], dias, et0: et0Sem, et0Real: et0RealSem, lluvia: lluviaSem, horas };
+}
+
+// ---------------------------------------------------------- clima diario
+export function mockClimaDiario(desde?: string, hasta?: string): ClimaDia[] {
+  const { et0, preci } = EXCEL.clima_diario;
+  return Object.keys(et0)
+    .sort()
+    .filter((f) => (!desde || f >= desde) && (!hasta || f <= hasta))
+    .map((f) => ({ fecha: f, eto: et0[f] ? et0[f]! : null, precipitacionMm: preci[f] ?? null }));
+}
+
+// -------------------------------------------------------- registro riego
+export function mockRegistroDiario(desde?: string, hasta?: string): RegistroDia[] {
+  const out: RegistroDia[] = [];
+  for (const [bloqueId, serie] of Object.entries(EXCEL.registro_diario)) {
+    for (const [fecha, h] of Object.entries(serie)) {
+      if (desde && fecha < desde) continue;
+      if (hasta && fecha > hasta) continue;
+      out.push({ fecha, bloqueId, horasRiego: h });
+    }
+  }
+  return out.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.bloqueId.localeCompare(b.bloqueId));
+}
+
+export function mockRegistroMensual(anio?: number): RegistroMes[] {
+  const bs = mockBloques();
+  const ppById = new Map(bs.map((b) => [b.id, b.ppSistemaMmh]));
+  const haById = new Map(bs.map((b) => [b.id, b.superficieHa]));
+  const excelById = new Map(EXCEL.bloques.map((b) => [b.codigo, b]));
+
+  const out: RegistroMes[] = [];
+  for (const [bloqueId, meses] of Object.entries(EXCEL.registro_mensual)) {
+    for (const [anioMes, agg] of Object.entries(meses)) {
+      const [y, m] = anioMes.split("-").map(Number);
+      if (anio && y !== anio) continue;
+      const pp = ppById.get(bloqueId) ?? 2.67;
+      const ha = haById.get(bloqueId) ?? null;
+      const mmAplicados = Math.round(agg.horas * pp * 100) / 100;
+      const m3Teoricos = ha != null ? Math.round(mmAplicados * ha * 100) / 10 : null;
+      const mesKey = (NUM_MES[m] ?? "").slice(0, 3).toLowerCase();
+      const m3Reales = excelById.get(bloqueId)?.m3_caudalimetro[mesKey] ?? null;
+      out.push({ bloqueId, anioMes, horas: agg.horas, diasRegados: agg.dias, mmAplicados, m3Teoricos, m3Reales });
+    }
+  }
+  return out.sort((a, b) => a.anioMes.localeCompare(b.anioMes) || a.bloqueId.localeCompare(b.bloqueId));
+}
+
+// ----------------------------------------------------------- riego largo
+/**
+ * `overrides`: bloqueId -> override manual. `proximo` fijado a mano gana
+ * sobre el cálculo; `frecuenciaDias` cambia el ciclo (default `CICLO_LARGO`)
+ * con el que se calcula `próximo = último + frecuencia` mientras no haya un
+ * `proximo` fijado.
+ */
+export function mockRiegoLargo(campoId = CAMPO_ID): RiegoLargoBloque[] {
+  const t = hoy();
+  const overrides = leerRiegoLargo(campoId);
+  return Object.entries(EXCEL.riego_largo).map(([bloqueId, rl]) => {
+    const ov = overrides[bloqueId];
+    const frecuenciaDias = ov?.frecuenciaDias ?? CICLO_LARGO;
+    if (ov?.proximo) {
+      return { bloqueId, ultimo: rl.ultimo, horas: rl.horas, frecuenciaDias, proximo: ov.proximo, diasParaProximo: diasEntre(t, ov.proximo) };
+    }
+    if (!rl.ultimo) {
+      return { bloqueId, ultimo: null, horas: null, frecuenciaDias, proximo: null, diasParaProximo: null };
+    }
+    const proximo = sumarDias(rl.ultimo, frecuenciaDias);
+    return {
+      bloqueId,
+      ultimo: rl.ultimo,
+      horas: rl.horas,
+      frecuenciaDias,
+      proximo,
+      diasParaProximo: diasEntre(t, proximo),
+    };
+  });
+}
+
+/**
+ * Patch parcial: clave ausente en `patch` = no la toca, `null` explícito =
+ * la borra (vuelve al calculado/default). Si ambas quedan en null se borra
+ * la fila entera. Ver `backend/src/planificacion/plan-store.ts`.
+ */
+export function mockGuardarRiegoLargo(
+  campoId = CAMPO_ID,
+  bloqueId: string,
+  patch: { proximo?: string | null; frecuenciaDias?: number | null },
+): RiegoLargoBloque[] {
+  const ov = leerRiegoLargo(campoId);
+  const actual = ov[bloqueId] ?? { proximo: null, frecuenciaDias: null };
+  const proximo = "proximo" in patch ? patch.proximo ?? null : actual.proximo;
+  const frecuenciaDias = "frecuenciaDias" in patch ? patch.frecuenciaDias ?? null : actual.frecuenciaDias;
+  if (proximo == null && frecuenciaDias == null) delete ov[bloqueId];
+  else ov[bloqueId] = { proximo, frecuenciaDias };
+  guardarRiegoLargo(campoId, ov);
+  return mockRiegoLargo(campoId);
+}
+
+// --------------------------------------------------------------- resumen
+export function mockResumen(anioMes?: string): ResumenCampo {
+  const mensual = mockRegistroMensual();
+  const mesesDatos = [...new Set(mensual.map((m) => m.anioMes))].sort();
+  const mes = anioMes ?? mesesDatos[mesesDatos.length - 1] ?? hoy().slice(0, 7);
+  const mNum = Number(mes.split("-")[1]);
+
+  const bs = mockBloques();
+  const pls = mockPlantillas();
+  const etoMes = mockEtoHistorico().find((e) => e.mesNum === mNum)?.promedio ?? null;
+  const [y, m] = mes.split("-").map(Number);
+  const diasMes = new Date(y, m, 0).getDate();
+  const demandaMes = etoMes != null ? Math.round((etoMes / diasMes) * diasMes) : null; // = etoMes
+
+  const delMes = new Map(mensual.filter((r) => r.anioMes === mes).map((r) => [r.bloqueId, r]));
+  const plById = (id: string) => pls.find((p) => p.id === (id.endsWith("O") ? "ORIENTE" : "PONIENTE"))!;
+
+  const reposicionPorBloque = bs.map((b) => {
+    const reg = delMes.get(b.id);
+    const pm = plById(b.id).meses.find((x) => x.mesNum === mNum);
+    const mmMeta = Math.round((etoMes ?? pm?.etoHistorico ?? 0) * (pm?.pctReposicion ?? 0) * 10) / 10;
+    const mmAplicados = reg?.mmAplicados ?? 0;
+    return {
+      bloqueId: b.id,
+      horas: reg?.horas ?? 0,
+      mmAplicados,
+      mmMeta,
+      reposicionPct: mmMeta > 0 ? Math.round((mmAplicados / mmMeta) * 100) : 0,
+    };
+  });
+  const conRiego = reposicionPorBloque.filter((r) => r.horas > 0);
+
+  const acum = new Map<string, { horas: number; mm: number }>();
+  for (const r of mensual) {
+    const a = acum.get(r.bloqueId) ?? { horas: 0, mm: 0 };
+    a.horas += r.horas;
+    a.mm += r.mmAplicados;
+    acum.set(r.bloqueId, a);
+  }
+  const m3Real = new Map<string, number>();
+  for (const b of EXCEL.bloques) {
+    const tot = Object.values(b.m3_caudalimetro).reduce<number>((a, v) => a + (v ?? 0), 0);
+    if (tot > 0) m3Real.set(b.codigo, Math.round(tot));
+  }
+  const temporadaPorBloque = bs.map((b) => {
+    const a = acum.get(b.id) ?? { horas: 0, mm: 0 };
+    return {
+      bloqueId: b.id,
+      horas: Math.round(a.horas * 10) / 10,
+      mmAplicados: Math.round(a.mm * 10) / 10,
+      m3Reales: m3Real.get(b.id) ?? null,
+    };
+  });
+
+  const ultimas = Object.values(EXCEL.riego_largo)
+    .map((l) => l.ultimo)
+    .filter((x): x is string => !!x)
+    .sort();
+  const ultima = ultimas[ultimas.length - 1] ?? null;
+  const ultimoRiegoLargo = ultima
+    ? { fecha: ultima, diasAtras: Math.max(0, diasEntre(ultima, hoy())) }
+    : null;
+
+  return {
+    campoId: CAMPO_ID,
+    anioMes: mes,
+    reposicionMes: conRiego.length
+      ? Math.round(conRiego.reduce((a, r) => a + r.reposicionPct, 0) / conRiego.length)
+      : null,
+    bloquesConRiego: conRiego.length,
+    bloquesTotal: bs.length,
+    demandaMes,
+    m3Mes: Math.round([...delMes.values()].reduce((a, r) => a + (r.m3Teoricos ?? 0), 0)) || null,
+    ultimoRiegoLargo,
+    reposicionPorBloque,
+    temporadaPorBloque,
+  };
+}
+
+export { calcularSemana };
+
+// ============================================================ planificación
+// Ver PLANIFICACION_DISEÑO.md. Mismo comportamiento que
+// backend/src/planificacion/planificacion.service.ts, pero contra localStorage.
+
+const ETO_ANIO_DESDE = 2023;
+const CONFIG_DEFECTO = { modo: "historico" as const, frecuenciaDias: 2 };
+const MESES_AB = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const sieteNulos = <T = number | null>(): T[] => new Array(7).fill(null) as T[];
+
+function fijar7(v: unknown, fallback: (number | null)[]): (number | null)[] {
+  return Array.isArray(v) && v.length === 7 ? (v as (number | null)[]) : fallback;
+}
+function completar<T>(
+  ids: string[],
+  guardado: Record<string, T[]> | undefined,
+  base: Record<string, T[]>,
+): Record<string, T[]> {
+  const out: Record<string, T[]> = {};
+  for (const id of ids) {
+    const g = guardado?.[id];
+    out[id] = Array.isArray(g) && g.length === 7 ? g : base[id] ?? (sieteNulos() as T[]);
+  }
+  return out;
+}
+
+// -------------------------------------------------------- ETo histórico editable
+export function mockEtoHistoricoEditable(campoId = CAMPO_ID): EtoHistorico {
+  const ov = leerEto(campoId);
+  const base = mockEtoHistorico();
+  const aniosSet = new Set<number>();
+
+  const meses0 = base.map((m) => {
+    const porAnio: Record<string, number | null> = { ...m.porAnio };
+    Object.keys(porAnio).forEach((k) => aniosSet.add(Number(k)));
+    for (const [key, val] of Object.entries(ov.valores)) {
+      const [yy, mm] = key.split("-").map(Number);
+      if (mm === m.mesNum) {
+        porAnio[String(yy)] = val;
+        aniosSet.add(yy);
+      }
+    }
+    return { mes: m.mes, mesNum: m.mesNum, porAnio };
+  });
+
+  const anios = [...aniosSet].filter((a) => Number.isFinite(a)).sort((a, b) => a - b);
+  const tope = new Date().getUTCFullYear() - 1;
+  const aniosPromedio =
+    ov.aniosPromedio && ov.aniosPromedio.length
+      ? [...ov.aniosPromedio].sort((a, b) => a - b)
+      : anios.filter((a) => a >= ETO_ANIO_DESDE && a <= tope);
+
+  const meses: EtoHistoricoMes[] = meses0.map((m) => {
+    const vals = aniosPromedio
+      .map((a) => m.porAnio[String(a)])
+      .filter((v): v is number => v != null);
+    const promedio = vals.length
+      ? Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 100) / 100
+      : null;
+    return { ...m, promedio };
+  });
+
+  return { anios, aniosPromedio, meses };
+}
+
+export function mockGuardarEtoHistorico(campoId = CAMPO_ID, input: EtoHistoricoInput): EtoHistorico {
+  const ov = leerEto(campoId);
+  if (input.valores) {
+    for (const v of input.valores) {
+      ov.valores[`${v.anio}-${String(v.mes).padStart(2, "0")}`] = v.eto;
+    }
+  }
+  if (input.aniosPromedio) ov.aniosPromedio = [...input.aniosPromedio].sort((a, b) => a - b);
+  guardarEto(campoId, ov);
+  return mockEtoHistoricoEditable(campoId);
+}
+
+function etoDiaRef(eto: EtoHistorico, iso: string): number | null {
+  const [y, m] = iso.split("-").map(Number);
+  const prom = eto.meses.find((e) => e.mesNum === m)?.promedio ?? null;
+  if (prom == null) return null;
+  const dias = new Date(y, m, 0).getDate();
+  return Math.round((prom / dias) * 100) / 100;
+}
+
+// --------------------------------------------------------------- helpers plan
+function pctReposicionPorZona(): Record<string, Record<number, number>> {
+  const out: Record<string, Record<number, number>> = { ORIENTE: {}, PONIENTE: {} };
+  for (const zona of ["ORIENTE", "PONIENTE"] as const) {
+    for (const m of EXCEL.plantillas[zona].meses) {
+      const mn = MES_NUM[m.mes] ?? MES_NUM[m.mes?.trim?.() ?? ""] ?? 0;
+      if (mn) out[zona][mn] = m.pct_reposicion ?? 1;
+    }
+  }
+  return out;
+}
+
+function ultimoRiegoPrevio(lunes: string): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const b of EXCEL.bloques) {
+    const serie = EXCEL.registro_diario[b.codigo] ?? {};
+    let u: string | null = null;
+    for (const [f, h] of Object.entries(serie)) {
+      if (f < lunes && (h ?? 0) > 0 && (u === null || f > u)) u = f;
+    }
+    out[b.codigo] = u;
+  }
+  return out;
+}
+
+function riegoLargoAutoMap(campoId = CAMPO_ID): Record<string, RiegoLargoAuto> {
+  const out: Record<string, RiegoLargoAuto> = {};
+  for (const r of mockRiegoLargo(campoId)) {
+    out[r.bloqueId] = { proximo: r.proximo, horas: r.horas };
+  }
+  return out;
+}
+
+function riegoLargoDiaSemana(campoId: string, dias: string[]): Record<string, number | null> {
+  const [lunes, domingo] = [dias[0], dias[6]];
+  const out: Record<string, number | null> = {};
+  for (const r of mockRiegoLargo(campoId)) {
+    out[r.bloqueId] = r.proximo && r.proximo >= lunes && r.proximo <= domingo ? diasEntre(lunes, r.proximo) : null;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ plan semana
+export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana {
+  const prefill = mockSemanaDatos(lunesIso);
+  const { lunes, dias } = prefill;
+  const ids = mockBloques(campoId).map((b) => b.id);
+  const guardado = leerPlan(campoId, lunes);
+  const marcaLargo = riegoLargoDiaSemana(campoId, dias);
+
+  if (guardado) {
+    return {
+      lunes,
+      dias,
+      et0: fijar7(guardado.et0, prefill.et0),
+      et0Real: fijar7(guardado.et0Real, prefill.et0Real),
+      lluvia: fijar7(guardado.lluvia, prefill.lluvia),
+      horas: completar(ids, guardado.horas, prefill.horas),
+      origen: completar(ids, guardado.origen, {}),
+      riegoLargoDia: { ...marcaLargo, ...(guardado.riegoLargoDia ?? {}) },
+      config: guardado.config ?? CONFIG_DEFECTO,
+      anotaciones: guardado.anotaciones ?? {},
+      guardado: true,
+    };
+  }
+
+  return {
+    lunes,
+    dias,
+    et0: prefill.et0,
+    et0Real: prefill.et0Real,
+    lluvia: prefill.lluvia,
+    horas: prefill.horas,
+    origen: Object.fromEntries(ids.map((id) => [id, sieteNulos()])),
+    riegoLargoDia: marcaLargo,
+    config: CONFIG_DEFECTO,
+    anotaciones: {},
+    guardado: false,
+  };
+}
+
+export function mockGuardarPlan(campoId = CAMPO_ID, input: PlanSemanaInput): PlanSemana {
+  const { lunes } = semanaDe(input.lunes);
+  const plan: PlanGuardado = {
+    et0: input.et0,
+    et0Real: input.et0Real,
+    lluvia: input.lluvia,
+    horas: input.horas,
+    origen: input.origen,
+    riegoLargoDia: input.riegoLargoDia,
+    config: input.config ?? CONFIG_DEFECTO,
+    anotaciones: input.anotaciones ?? {},
+  };
+  guardarPlan(campoId, lunes, plan);
+  return mockPlanSemana(campoId, lunes);
+}
+
+export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlanResultado {
+  const { lunes, dias } = semanaDe(req.lunes);
+  const bloques = mockBloques(campoId);
+
+  let horasActuales = req.horasActuales;
+  let origenActual = req.origenActual ?? {};
+  if (!horasActuales) {
+    const guardado = leerPlan(campoId, lunes);
+    if (guardado) {
+      horasActuales = guardado.horas;
+      origenActual = guardado.origen;
+    } else {
+      horasActuales = mockSemanaDatos(lunes).horas;
+    }
+  }
+
+  const eto = mockEtoHistoricoEditable(campoId);
+
+  // Ancla: último riego real + último planificado la semana anterior.
+  const ultimoRiego = ultimoRiegoPrevio(lunes);
+  const prev = leerPlan(campoId, sumarDias(lunes, -7));
+  if (prev) {
+    const prevDias = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, -7 + i));
+    for (const b of bloques) {
+      const h = prev.horas[b.id];
+      if (!h) continue;
+      for (let d = 6; d >= 0; d--) {
+        if (h[d] != null) {
+          const f = prevDias[d];
+          if (!ultimoRiego[b.id] || f > ultimoRiego[b.id]!) ultimoRiego[b.id] = f;
+          break;
+        }
+      }
+    }
+  }
+
+  return generarPlanAuto({
+    dias,
+    modo: req.modo,
+    frecuenciaDias: req.frecuenciaDias ?? 2,
+    bloques: bloques.map((b) => ({
+      id: b.id,
+      zona: b.orientacion === "O" ? "ORIENTE" : "PONIENTE",
+      mmPorRiego: b.mmPorRiego,
+      horasNormales: b.horasNormales ?? 2,
+    })),
+    pctReposicion: pctReposicionPorZona(),
+    etoDia: (iso) => etoDiaRef(eto, iso),
+    ultimoRiego,
+    riegoLargo: riegoLargoAutoMap(campoId),
+    horasActuales: horasActuales ?? {},
+    origenActual,
+    desde: req.desde,
+    hasta: req.hasta,
+    bloquesFiltro: req.bloques,
+  });
+}
+
+// -------------------------------------------------------------- ayuda contextual
+export function mockAyudaContextual(campoId = CAMPO_ID, mes?: number): AyudaContextual[] {
+  const ov = leerAyuda(campoId);
+  const out: AyudaContextual[] = [];
+  for (const zona of ["ORIENTE", "PONIENTE"] as const) {
+    for (const m of EXCEL.plantillas[zona].meses) {
+      const mn = MES_NUM[m.mes] ?? 0;
+      if (!mn || (mes && mn !== mes)) continue;
+      out.push({ zona, mes: mn, texto: ov.textos[`${zona}-${mn}`] ?? m.observaciones ?? "" });
+    }
+  }
+  return out;
+}
+
+export function mockGuardarAyudaContextual(
+  campoId = CAMPO_ID,
+  items: AyudaContextual[],
+): AyudaContextual[] {
+  const ov = leerAyuda(campoId);
+  for (const it of items) ov.textos[`${it.zona}-${it.mes}`] = it.texto;
+  guardarAyuda(campoId, ov);
+  return mockAyudaContextual(campoId);
+}
+
+// --------------------------------------------------------------- caudalímetro
+export function mockCaudalimetro(_campoId = CAMPO_ID, anio = 2026): CaudalimetroMes[] {
+  const haById = new Map(EXCEL.bloques.map((b) => [b.codigo, b.superficie_ha]));
+  const out: CaudalimetroMes[] = [];
+  for (const b of EXCEL.bloques) {
+    MESES_AB.forEach((ab, i) => {
+      const m3 = b.m3_caudalimetro[ab] ?? null;
+      if (m3 == null) return;
+      const ha = haById.get(b.codigo) ?? null;
+      const mm = ha ? Math.round((m3 / (ha * 10)) * 10) / 10 : null;
+      out.push({ bloqueId: b.codigo, anio, mes: i + 1, m3, mm });
+    });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ programa diario
+// Los turnos son fijos (TURNOS_FIJOS) — siempre los 24, en ese orden, todos
+// los días. Lo único que se guarda por día es qué bloques quedaron en cada uno.
+export function mockProgramaDiario(campoId = CAMPO_ID, fecha: string): ProgramaDiario {
+  const guardado = leerProgramaDiario(campoId, fecha);
+  const porHora = new Map((guardado?.turnos ?? []).map((t) => [t.horaInicio, t.bloques]));
+  return {
+    fecha,
+    turnos: TURNOS_FIJOS.map((horaInicio, orden) => ({
+      orden,
+      horaInicio,
+      bloques: porHora.get(horaInicio) ?? [],
+    })),
+    guardado: guardado != null,
+    nota: guardado?.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO,
+  };
+}
+
+export function mockGuardarProgramaDiario(campoId = CAMPO_ID, input: ProgramaDiarioInput): ProgramaDiario {
+  const porOrden = new Map(input.turnos.map((t) => [t.orden, t.bloques]));
+  const turnos = TURNOS_FIJOS.map((horaInicio, orden) => ({
+    orden,
+    horaInicio,
+    bloques: porOrden.get(orden) ?? [],
+  })).filter((t) => t.bloques.length > 0);
+  guardarProgramaDiario(campoId, input.fecha, turnos, input.nota ?? null);
+  return mockProgramaDiario(campoId, input.fecha);
+}
+
+export function mockProgramaDiarioAuto(
+  _campoId = CAMPO_ID,
+  req: ProgramaDiarioAutoRequest,
+): ProgramaDiarioAutoResultado {
+  const caudalPorBloque = new Map(EXCEL.bloques.map((b) => [b.codigo, b.caudal_lts_seg]));
+  return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque);
+}

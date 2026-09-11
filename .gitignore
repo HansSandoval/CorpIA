@@ -1,0 +1,21 @@
+# deps / build
+node_modules/
+dist/
+dist-ssr/
+
+# env
+.env
+.env.local
+*.local
+
+# editor / OS
+.DS_Store
+*.log
+.vscode/
+.idea/
+
+# build artifacts
+*.tsbuildinfo
+
+# prisma
+backend/prisma/*.db

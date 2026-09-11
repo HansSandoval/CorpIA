@@ -1,0 +1,11 @@
+{
+  "_nota": "Mapeo zoneId de DropControl -> codigo de bloque de la planilla. Descubierto el 2026-08-07 contra el fundo 2009.",
+
+  "_ojo_importante": "DropControl solo tiene 3 zonas de cultivo, no los 46 bloques. Y a la fecha NO expone datos de riego para este fundo: no hay medidas 5-... ni registros en /realIrrigations. Es decir, el contraste contra el ICC todavia no tiene con que comparar. El mapeo queda listo para el dia en que DropControl empiece a registrar riegos.",
+
+  "_las_otras_zonas": "21812 = Estacion Meteorologica, 249479 = EM Proyecto PT. No son bloques de riego, son estaciones de clima.",
+
+  "77417": "6503P",
+  "77450": "6752O",
+  "166175": "6753O"
+}

@@ -1,0 +1,409 @@
+// -----------------------------------------------------------------------------
+// schema.prisma — CorpIA
+//
+// FUENTE DE VERDAD: ../schema_planificacion_riego.sql. Este archivo está escrito
+// a mano para que coincida con ese .sql. El flujo previsto (ARQUITECTURA §4) es:
+//   1. correr el .sql contra Postgres
+//   2. `npx prisma db pull` para regenerar este archivo
+//   3. reconciliar a mano lo que Prisma introspecta parcialmente
+//      (columnas GENERATED, CHECK, la vista riego_eventos_mm)
+// Mientras tanto, esta versión permite compilar y desarrollar.
+// -----------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RolUsuario {
+  admin
+  jefe
+  operador
+
+  @@map("rol_usuario")
+}
+
+enum ProveedorIntegracion {
+  wiseconn
+  icc_pro
+
+  @@map("proveedor_integracion")
+}
+
+enum FuenteDato {
+  manual
+  wiseconn
+  icc_pro
+
+  @@map("fuente_dato")
+}
+
+model Campo {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Identificador estable que usa la app (ej. "la-redonda"). El resto de la
+  /// app referencia el campo por este código, no por el UUID ni por el nombre.
+  codigo   String   @unique
+  nombre   String
+  creadoEn DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  usuarios            UsuarioCampo[]
+  integraciones       IntegracionCampo[]
+  plantillas          PlantillaRiego[]
+  bloques             Bloque[]
+  climaDiario         ClimaDiario[]
+  etoHistorico        EtoHistoricoAnual[]
+  etoPlanConfig       EtoPlanConfig?
+  planesSemana        PlanSemana[]
+  ayudaContextual     AyudaContextual[]
+  riegoLargoOverrides RiegoLargoOverride[]
+  programasDiarios    ProgramaDiario[]
+
+  @@map("campos")
+}
+
+model Usuario {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre       String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  activo       Boolean  @default(true)
+  creadoEn     DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campos    UsuarioCampo[]
+  registros RegistroRiego[]
+
+  @@map("usuarios")
+}
+
+model UsuarioCampo {
+  usuarioId String     @map("usuario_id") @db.Uuid
+  campoId   String     @map("campo_id") @db.Uuid
+  rol       RolUsuario @default(operador)
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  campo   Campo   @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, campoId])
+  @@index([campoId])
+  @@map("usuarios_campos")
+}
+
+model IntegracionCampo {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId              String               @map("campo_id") @db.Uuid
+  proveedor            ProveedorIntegracion
+  // JSON cifrado en la capa de aplicación. Ver ARQUITECTURA §3.5.
+  credencialesCifradas Bytes                @map("credenciales_cifradas")
+  activo               Boolean              @default(true)
+  ultimaSincronizacion DateTime?            @map("ultima_sincronizacion") @db.Timestamptz(6)
+  creadoEn             DateTime             @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn        DateTime             @default(now()) @map("actualizado_en") @db.Timestamptz(6)
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@unique([campoId, proveedor])
+  @@index([campoId])
+  @@map("integraciones_campo")
+}
+
+model PlantillaRiego {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId      String   @map("campo_id") @db.Uuid
+  nombre       String
+  creadoEn     DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
+
+  campo  Campo                 @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  meses  PlantillaRiegoMes[]
+  bloques Bloque[]
+
+  @@map("plantillas_riego")
+}
+
+model PlantillaRiegoMes {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  plantillaId      String   @map("plantilla_id") @db.Uuid
+  mes              Int      @db.SmallInt
+  estadoFenologico String   @map("estado_fenologico")
+  pctReposicion    Decimal  @map("pct_reposicion") @db.Decimal(5, 4)
+  // Ver ARQUITECTURA §8.2: hoy 5.34 plano por plantilla.
+  mmRiegoBase      Decimal  @map("mm_riego_base") @db.Decimal(6, 2)
+  observaciones    String?
+  actualizadoEn    DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
+
+  plantilla PlantillaRiego @relation(fields: [plantillaId], references: [id], onDelete: Cascade)
+
+  @@unique([plantillaId, mes])
+  @@map("plantilla_riego_meses")
+}
+
+model Bloque {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId                  String   @map("campo_id") @db.Uuid
+  plantillaRiegoId         String?  @map("plantilla_riego_id") @db.Uuid
+  codigo                   String
+  especie                  String?
+  variedad                 String?
+  anioPlantacion           Int?     @map("anio_plantacion") @db.SmallInt
+  superficieHa             Decimal? @map("superficie_ha") @db.Decimal(6, 2)
+  distanciaHileraM         Decimal? @map("distancia_hilera_m") @db.Decimal(4, 2)
+  distanciaSobreHileraM    Decimal? @map("distancia_sobre_hilera_m") @db.Decimal(4, 2)
+  caudalEmisorLh           Decimal? @map("caudal_emisor_lh") @db.Decimal(5, 2)
+  precipitacionSistemaMmh  Decimal? @map("precipitacion_sistema_mmh") @db.Decimal(6, 3)
+  /// Caudal del bloque abierto, L/s (BD col "litros por segundo"). Lo usa la
+  /// programación diaria para no salirse de la ventana de caudal del sistema.
+  caudalLtsSeg             Decimal? @map("caudal_lts_seg") @db.Decimal(7, 3)
+  riegoLargoActivo         Boolean  @default(false) @map("riego_largo_activo")
+  riegoLargoFrecuenciaDias Int?     @map("riego_largo_frecuencia_dias") @db.SmallInt
+  riegoLargoFactorDuracion Decimal? @default(2.0) @map("riego_largo_factor_duracion") @db.Decimal(3, 1)
+  activo                   Boolean  @default(true)
+  creadoEn                 DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn            DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
+
+  campo               Campo                @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  plantillaRiego      PlantillaRiego?      @relation(fields: [plantillaRiegoId], references: [id])
+  registros           RegistroRiego[]
+  eventos             RiegoEvento[]
+  caudalimetro        CaudalimetroMensual[]
+  planBloqueDia       PlanBloqueDia[]
+  riegoLargoOverride  RiegoLargoOverride?
+  programaDiarioBloques ProgramaDiarioBloque[]
+
+  @@unique([campoId, codigo])
+  @@index([campoId])
+  @@map("bloques")
+}
+
+/// Override manual del riego largo de un bloque (ej. tras revisar la calicata).
+/// No toca la fecha real del último riego. Cada campo es independiente:
+/// `proximo` fija la fecha a mano; `frecuenciaDias` cambia el ciclo (default
+/// 15) con el que se sigue calculando `próximo = último + frecuencia` mientras
+/// no haya un `proximo` fijado. Sin fila, o con ambos en null = se usa el
+/// calculado por defecto.
+model RiegoLargoOverride {
+  campoId        String    @map("campo_id") @db.Uuid
+  bloqueId       String    @unique @map("bloque_id") @db.Uuid
+  proximo        DateTime? @db.Date
+  frecuenciaDias Int?      @map("frecuencia_dias")
+
+  campo  Campo  @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@id([campoId, bloqueId])
+  @@map("riego_largo_override")
+}
+
+/// Programación diaria: qué bloque se abre en cada turno de un día concreto,
+/// para no salirse de la ventana de caudal del sistema (68-82 L/s). Normalizada
+/// como plan_bloque_dia: solo se guardan los turnos y asignaciones que
+/// realmente tienen contenido — un día típico son ~10-20 filas entre
+/// `programa_diario_turno` y `programa_diario_bloque`, así que la tabla no
+/// crece pesada con el tiempo. Ver PLANIFICACION_DISEÑO.md (programa diario).
+model ProgramaDiario {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId       String   @map("campo_id") @db.Uuid
+  fecha         DateTime @db.Date
+  /// Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado).
+  nota          String?  @db.Text
+  actualizadoEn DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
+
+  campo  Campo                 @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  turnos ProgramaDiarioTurno[]
+
+  @@unique([campoId, fecha])
+  @@map("programa_diario")
+}
+
+/// Un turno (hora de inicio editable) dentro del programa de un día. `orden`
+/// es la posición visible — se puede reordenar sin tocar la hora.
+model ProgramaDiarioTurno {
+  id         String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programaId String @map("programa_id") @db.Uuid
+  orden      Int    @db.SmallInt
+  horaInicio String @map("hora_inicio") @db.VarChar(5) // "HH:MM", 24h
+
+  programa ProgramaDiario         @relation(fields: [programaId], references: [id], onDelete: Cascade)
+  bloques  ProgramaDiarioBloque[]
+
+  @@unique([programaId, orden])
+  @@map("programa_diario_turno")
+}
+
+/// Un bloque asignado a un turno (a lo más uno por sector y turno — se valida
+/// en el servicio, no acá, porque el sector es del bloque, no de la fila).
+model ProgramaDiarioBloque {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  turnoId  String @map("turno_id") @db.Uuid
+  bloqueId String @map("bloque_id") @db.Uuid
+
+  turno  ProgramaDiarioTurno @relation(fields: [turnoId], references: [id], onDelete: Cascade)
+  bloque Bloque              @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@unique([turnoId, bloqueId])
+  @@map("programa_diario_bloque")
+}
+
+model RegistroRiego {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bloqueId     String     @map("bloque_id") @db.Uuid
+  fecha        DateTime   @db.Date
+  horasRiego   Decimal    @default(0) @map("horas_riego") @db.Decimal(5, 2)
+  esRiegoLargo Boolean    @default(false) @map("es_riego_largo")
+  fuente       FuenteDato @default(manual)
+  usuarioId    String?    @map("usuario_id") @db.Uuid
+  creadoEn     DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  bloque  Bloque   @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+
+  @@unique([bloqueId, fecha])
+  @@index([bloqueId, fecha])
+  @@map("registro_riego")
+}
+
+model RiegoEvento {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bloqueId      String     @map("bloque_id") @db.Uuid
+  fechaApertura DateTime   @map("fecha_apertura") @db.Timestamptz(6)
+  fechaCierre   DateTime?  @map("fecha_cierre") @db.Timestamptz(6)
+  // OJO: tiempo de reloj, NO horas regadas. Ver ARQUITECTURA §4.1.
+  // (columna GENERATED en el .sql; acá queda como opcional de solo lectura)
+  duracionRelojHoras Decimal? @map("duracion_reloj_horas") @db.Decimal(6, 2)
+  horasRegadas  Decimal?   @map("horas_regadas") @db.Decimal(6, 2)
+  caudalM3h     Decimal?   @map("caudal_m3h") @db.Decimal(8, 2)
+  m3Totalizados Decimal?   @map("m3_totalizados") @db.Decimal(9, 2)
+  fuente        FuenteDato @default(icc_pro)
+  creadoEn      DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@index([bloqueId, fechaApertura])
+  @@map("riego_eventos")
+}
+
+model ClimaDiario {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId         String     @map("campo_id") @db.Uuid
+  fecha           DateTime   @db.Date
+  eto             Decimal?   @db.Decimal(5, 2)
+  precipitacionMm Decimal?   @map("precipitacion_mm") @db.Decimal(6, 2)
+  tempMax         Decimal?   @map("temp_max") @db.Decimal(4, 1)
+  tempMin         Decimal?   @map("temp_min") @db.Decimal(4, 1)
+  fuente          FuenteDato @default(manual)
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@unique([campoId, fecha])
+  @@index([campoId, fecha])
+  @@map("clima_diario")
+}
+
+/// ETo histórico por año y mes (tabla del Excel "Programa riego Paltos LR",
+/// M3:X15). El promedio que usa la planificación se deriva al leer, con la
+/// ventana de años de `EtoPlanConfig`. Ver PLANIFICACION_DISEÑO.md §4.2.
+model EtoHistoricoAnual {
+  id      String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId String  @map("campo_id") @db.Uuid
+  anio    Int     @db.SmallInt
+  mes     Int     @db.SmallInt
+  etoMm   Decimal @map("eto_mm") @db.Decimal(6, 2)
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@unique([campoId, anio, mes])
+  @@map("eto_historico_anual")
+}
+
+/// Qué años entran al promedio de ETo. Default (si no hay fila): todos los años
+/// completos desde 2023.
+model EtoPlanConfig {
+  campoId       String @id @map("campo_id") @db.Uuid
+  aniosPromedio Int[]  @map("anios_promedio")
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@map("eto_plan_config")
+}
+
+/// Cabecera del plan de una semana: la ETo y lluvia que el usuario tenía a la
+/// vista (7 valores lun→dom, editables) y el modo del automático. Las celdas
+/// van en `plan_bloque_dia`. Ver PLANIFICACION_DISEÑO.md §4.1.
+model PlanSemana {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId        String   @map("campo_id") @db.Uuid
+  lunes          DateTime @db.Date
+  modo           String   @default("historico") // "historico" | "frecuencia"
+  frecuenciaDias Int      @default(2) @map("frecuencia_dias") @db.SmallInt
+  // 7 valores lun→dom (con nulls). Van como JSON — son arreglos que se leen y
+  // escriben siempre junto con la cabecera, no se consultan sueltos.
+  et0            Json // teórico (histórico)
+  et0Real        Json?    @map("et0_real") // medido de verdad; null = sin dato ("–")
+  lluvia         Json
+  actualizadoEn  DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
+
+  campo  Campo           @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  celdas PlanBloqueDia[]
+
+  @@unique([campoId, lunes])
+  @@index([campoId, lunes])
+  @@map("plan_semana")
+}
+
+/// Una celda del plan: qué se planea regar en un bloque un día, de dónde salió
+/// (`auto` | `manual` | null = riego real registrado) y la anotación
+/// color + nota. Solo se guardan las celdas con contenido.
+model PlanBloqueDia {
+  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  planId      String  @map("plan_id") @db.Uuid
+  bloqueId    String  @map("bloque_id") @db.Uuid
+  dia         Int     @db.SmallInt // 0-6, lun→dom
+  horas       Decimal? @db.Decimal(5, 2)
+  origen      String? // "auto" | "manual" | null
+  riegoLargo  Boolean @default(false) @map("riego_largo")
+  color       String? // "rojo" | "amarillo" | "azul" | "verde" | null
+  nota        String  @default("")
+
+  plan   PlanSemana @relation(fields: [planId], references: [id], onDelete: Cascade)
+  bloque Bloque     @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, bloqueId, dia])
+  @@index([bloqueId, dia])
+  @@map("plan_bloque_dia")
+}
+
+/// Ayuda contextual por zona × mes — las "Observaciones" del Excel, editables.
+model AyudaContextual {
+  id      String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId String @map("campo_id") @db.Uuid
+  zona    String
+  mes     Int    @db.SmallInt
+  texto   String
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@unique([campoId, zona, mes])
+  @@map("ayuda_contextual")
+}
+
+model CaudalimetroMensual {
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bloqueId String  @map("bloque_id") @db.Uuid
+  anio     Int     @db.SmallInt
+  mes      Int     @db.SmallInt
+  m3Reales Decimal? @map("m3_reales") @db.Decimal(9, 2)
+
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@unique([bloqueId, anio, mes])
+  @@index([bloqueId, anio])
+  @@map("caudalimetro_mensual")
+}
+
+// [v4, 2026-08-31] Se eliminó `Planificacion` (objetivo mensual por bloque):
+// nunca se pobló y el módulo pasó a ser semanal (PlanSemana + PlanBloqueDia).
+// Si vuelve la necesidad de un objetivo mensual con trazabilidad de ETo, se
+// re-crea como `plan_objetivo_mes(campo_id, mes, anio, fuente_eto, ...)`.

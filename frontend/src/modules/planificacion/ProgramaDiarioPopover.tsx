@@ -1,0 +1,582 @@
+/**
+ * Programación diaria de un día concreto: qué bloque abre en cada turno, por
+ * sector, sin salirse de la ventana de caudal del sistema (68-82 L/s). Se
+ * abre al hacer clic en el encabezado de un día de la grilla.
+ *
+ * Los turnos son **fijos** — siempre los 24 de `TURNOS_FIJOS`, en ese orden,
+ * todos los días; no se agregan, quitan ni cambian de hora. Lo único que se
+ * edita es qué bloque va en cada turno×sector: a mano (arrastrando entre
+ * turnos, o eligiendo del combo) o con "planificar automático" (reparte los
+ * bloques pendientes que elijas entre los 24 turnos). Si el día no tiene
+ * programa guardado, arranca ya relleno con lo que quedó planificado esa
+ * semana en la grilla (`bloquesPorSectorDia`). Se guarda aparte del plan
+ * semanal — es un documento operativo distinto — y se puede descargar en
+ * Excel. Para sacar un bloque, se arrastra fuera de una celda válida y se
+ * elige quitarlo o mandarlo a otro día. Ver PLANIFICACION_DISEÑO.md
+ * (programa diario).
+ */
+import { useMemo, useState } from "react";
+import { Download, Wand2, X } from "lucide-react";
+import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
+import { GhostButton } from "@/design/primitives";
+import type { Bloque } from "@/api";
+import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, VENTANA_FIN, VENTANA_INICIO } from "@/api";
+import { fechaLarga, sumarDias } from "@/lib/semana";
+import { exportarProgramaDiario } from "@/lib/exportarProgramaDiario";
+import type { Grupo } from "./planUtils";
+import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
+
+type Arrastre = { codigo: string; sector: string; orden: number };
+
+export function ProgramaDiarioPopover({
+  campoId,
+  campoNombre,
+  fecha,
+  bloques,
+  sectores,
+  bloquesPorSectorDia,
+  onCerrar,
+}: {
+  campoId: string;
+  campoNombre: string;
+  fecha: string;
+  bloques: Bloque[];
+  sectores: Grupo[];
+  bloquesPorSectorDia?: Record<string, string[]>;
+  onCerrar: () => void;
+}) {
+  const pd = useProgramaDiario(campoId, fecha, bloquesPorSectorDia);
+  const [autoAbierto, setAutoAbierto] = useState(false);
+  const [arrastrando, setArrastrando] = useState<Arrastre | null>(null);
+  const [sueltoFuera, setSueltoFuera] = useState<(Arrastre & { x: number; y: number }) | null>(null);
+
+  const porCodigo = useMemo(() => new Map(bloques.map((b) => [b.codigo, b])), [bloques]);
+  const sectorDe = (codigo: string) => porCodigo.get(codigo)?.sector ?? "";
+  const sectoresUsados = sectores.map((g) => g.sector);
+
+  const asignadosHoy = useMemo(() => new Set(pd.turnos.flatMap((t) => t.bloques)), [pd.turnos]);
+
+  const totalTurno = (t: TurnoEditor) =>
+    t.bloques.reduce((a, c) => a + (porCodigo.get(c)?.caudalLs ?? 0), 0);
+
+  return (
+    <div
+      style={overlay}
+      onClick={onCerrar}
+      onDragOver={(e) => {
+        if (arrastrando) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (arrastrando) setSueltoFuera({ ...arrastrando, x: e.clientX, y: e.clientY });
+        setArrastrando(null);
+      }}
+    >
+      <div onClick={(e) => e.stopPropagation()} style={{ ...card, width: 980, maxWidth: "95vw" }}>
+        <header style={head}>
+          <div>
+            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 15, fontWeight: 600, color: T.ink }}>
+              Programación diaria
+            </div>
+            <div style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted, marginTop: 1 }}>
+              {fechaLarga(fecha)} · 24 turnos fijos · personal en planta {VENTANA_INICIO}–{VENTANA_FIN} · meta{" "}
+              {CAUDAL_MIN_LS}–{CAUDAL_MAX_LS} L/s por turno
+            </div>
+          </div>
+          <button onClick={onCerrar} style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
+            <X size={18} />
+          </button>
+        </header>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
+          <div style={{ position: "relative" }}>
+            <GhostButton onClick={() => setAutoAbierto((v) => !v)}>
+              <Wand2 size={13} /> planificar automático
+            </GhostButton>
+            {autoAbierto && (
+              <AutoPopoverDiario
+                sectores={sectores}
+                asignadosHoy={asignadosHoy}
+                generando={pd.generando}
+                onGenerar={(bloquesPorSector) => {
+                  void pd.generarAuto(bloquesPorSector);
+                  setAutoAbierto(false);
+                }}
+                onCerrar={() => setAutoAbierto(false)}
+              />
+            )}
+          </div>
+          <div style={{ flex: 1 }} />
+          <GhostButton
+            onClick={() =>
+              exportarProgramaDiario(
+                fecha,
+                pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
+                bloques,
+                campoNombre,
+              )
+            }
+          >
+            <Download size={13} /> descargar
+          </GhostButton>
+          <button
+            onClick={() => void pd.guardar()}
+            disabled={pd.guardando}
+            style={{
+              fontFamily: FONT_MONO,
+              fontSize: 11,
+              fontWeight: 600,
+              color: "#fff",
+              background: T.crop,
+              border: "none",
+              borderRadius: 3,
+              padding: "7px 14px",
+              cursor: pd.guardando ? "default" : "pointer",
+            }}
+          >
+            {pd.guardando ? "guardando…" : pd.guardadoOk === false ? "reintentar" : "guardar"}
+          </button>
+        </div>
+
+        {pd.avisos.length > 0 && (
+          <div style={{ margin: "10px 16px 0", padding: "8px 12px", background: "#FFF8E1", border: "1px solid #F0D98C", borderRadius: 4 }}>
+            {pd.avisos.map((a, i) => (
+              <div key={i} style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: "#7A5C00", lineHeight: 1.5 }}>
+                {a}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ padding: 16, maxHeight: "62vh", overflow: "auto" }}>
+          {pd.cargando ? (
+            <div style={{ padding: 30, textAlign: "center", color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0 }}>
+              <thead>
+                <tr>
+                  <th style={{ ...th, width: 60 }}>Hora</th>
+                  {sectoresUsados.map((s) => (
+                    <th key={s} style={th}>
+                      sector {s}
+                    </th>
+                  ))}
+                  <th style={{ ...th, width: 84 }}>L/s</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pd.turnos.map((t) => {
+                  const total = totalTurno(t);
+                  const fueraDePlanta = t.horaInicio < VENTANA_INICIO || t.horaInicio > VENTANA_FIN;
+                  const dentro = total >= CAUDAL_MIN_LS && total <= CAUDAL_MAX_LS;
+                  return (
+                    <tr key={t.orden}>
+                      <td
+                        style={{
+                          ...td,
+                          fontFamily: FONT_MONO,
+                          fontSize: 11.5,
+                          color: fueraDePlanta ? T.faint : T.ink,
+                          fontWeight: fueraDePlanta ? 400 : 600,
+                        }}
+                        title={fueraDePlanta ? "fuera del turno de personal en planta — riego automático, sin presencia" : undefined}
+                      >
+                        {t.horaInicio}
+                      </td>
+                      {sectoresUsados.map((s) => {
+                        const codigo = t.bloques.find((c) => sectorDe(c) === s) ?? null;
+                        const puedeSoltar = arrastrando && arrastrando.sector === s && arrastrando.orden !== t.orden;
+                        return (
+                          <td
+                            key={s}
+                            style={{
+                              ...td,
+                              background: puedeSoltar ? T.cropSoft : undefined,
+                            }}
+                            onDragOver={(e) => {
+                              if (arrastrando?.sector === s) e.preventDefault();
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (arrastrando?.sector === s) {
+                                pd.moverBloque(arrastrando.codigo, arrastrando.orden, t.orden, sectorDe);
+                              }
+                              setArrastrando(null);
+                            }}
+                          >
+                            {codigo ? (
+                              <span
+                                draggable
+                                onDragStart={() => setArrastrando({ codigo, sector: s, orden: t.orden })}
+                                onDragEnd={() => setArrastrando(null)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  fontFamily: FONT_MONO,
+                                  fontSize: 11,
+                                  color: T.ink,
+                                  background: T.bg,
+                                  border: `1px solid ${T.line}`,
+                                  borderRadius: 3,
+                                  padding: "3px 6px",
+                                  cursor: "grab",
+                                }}
+                                title={`${porCodigo.get(codigo)?.caudalLs.toFixed(1) ?? 0} L/s — arrastrar para mover, o soltar fuera para quitar o mandar a otro día`}
+                              >
+                                {codigo}
+                                <span style={{ color: T.faint }}>{porCodigo.get(codigo)?.caudalLs.toFixed(1)}</span>
+                              </span>
+                            ) : (
+                              <SelectorBloque
+                                bloques={bloques.filter((b) => b.sector === s)}
+                                asignadosHoy={asignadosHoy}
+                                onElegir={(codigo) => pd.asignarBloque(t.orden, codigo, sectorDe)}
+                              />
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td
+                        style={{
+                          ...td,
+                          fontFamily: FONT_MONO,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: total === 0 ? T.faint : dentro ? T.crop : T.alert,
+                        }}
+                      >
+                        {total > 0 ? total.toFixed(1) : "·"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <footer style={{ ...foot, justifyContent: "flex-end" }}>
+          <GhostButton onClick={onCerrar}>cerrar</GhostButton>
+        </footer>
+      </div>
+
+      {sueltoFuera && (
+        <SoltarFueraMenu
+          arrastre={sueltoFuera}
+          fecha={fecha}
+          onQuitar={() => {
+            pd.quitarBloque(sueltoFuera.orden, sueltoFuera.codigo);
+            setSueltoFuera(null);
+          }}
+          onMover={(fechaDestino) => {
+            void pd.moverAOtroDia(sueltoFuera.codigo, sueltoFuera.orden, fechaDestino, sectorDe);
+            setSueltoFuera(null);
+          }}
+          onCerrar={() => setSueltoFuera(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Menú que aparece al soltar un bloque fuera de una celda válida: quitarlo del día o mandarlo a otro. */
+function SoltarFueraMenu({
+  arrastre,
+  fecha,
+  onQuitar,
+  onMover,
+  onCerrar,
+}: {
+  arrastre: { codigo: string; sector: string; x: number; y: number };
+  fecha: string;
+  onQuitar: () => void;
+  onMover: (fechaDestino: string) => void;
+  onCerrar: () => void;
+}) {
+  const [fechaDestino, setFechaDestino] = useState(sumarDias(fecha, 1));
+  const left = Math.min(arrastre.x, window.innerWidth - 230);
+  const top = Math.min(arrastre.y, window.innerHeight - 160);
+
+  return (
+    <div onClick={(e) => e.stopPropagation()} style={{ position: "fixed", inset: 0, zIndex: 80 }}>
+      <div onClick={onCerrar} style={{ position: "fixed", inset: 0 }} />
+      <div
+        style={{
+          position: "fixed",
+          left,
+          top,
+          width: 220,
+          background: T.surface,
+          border: `1px solid ${T.line}`,
+          borderRadius: 5,
+          boxShadow: "0 12px 34px rgba(19,42,33,0.22)",
+          padding: 10,
+        }}
+      >
+        <div style={{ fontFamily: FONT_MONO, fontSize: 11, fontWeight: 600, color: T.ink, marginBottom: 8 }}>
+          {arrastre.codigo} · sector {arrastre.sector}
+        </div>
+        <button
+          onClick={onQuitar}
+          style={{
+            width: "100%",
+            textAlign: "left",
+            fontFamily: FONT_SANS,
+            fontSize: 11.5,
+            color: T.alert,
+            background: "none",
+            border: `1px solid ${T.lineSoft}`,
+            borderRadius: 3,
+            padding: "6px 8px",
+            cursor: "pointer",
+            marginBottom: 8,
+          }}
+        >
+          quitar de este día
+        </button>
+        <div style={{ fontFamily: FONT_MONO, fontSize: 9.5, letterSpacing: 0.4, color: T.muted, marginBottom: 4 }}>
+          O MANDAR A OTRO DÍA
+        </div>
+        <div style={{ display: "flex", gap: 5 }}>
+          <input
+            type="date"
+            value={fechaDestino}
+            onChange={(e) => setFechaDestino(e.target.value)}
+            style={{
+              flex: 1,
+              fontFamily: FONT_MONO,
+              fontSize: 11,
+              color: T.ink,
+              border: `1px solid ${T.line}`,
+              borderRadius: 3,
+              padding: "5px 6px",
+            }}
+          />
+          <button
+            onClick={() => onMover(fechaDestino)}
+            disabled={!fechaDestino || fechaDestino === fecha}
+            style={{
+              fontFamily: FONT_MONO,
+              fontSize: 11,
+              fontWeight: 600,
+              color: "#fff",
+              background: T.crop,
+              border: "none",
+              borderRadius: 3,
+              padding: "5px 10px",
+              cursor: fechaDestino && fechaDestino !== fecha ? "pointer" : "default",
+              opacity: fechaDestino && fechaDestino !== fecha ? 1 : 0.5,
+            }}
+          >
+            mover
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Combo simple para asignar un bloque libre de este sector a la celda. */
+function SelectorBloque({
+  bloques,
+  asignadosHoy,
+  onElegir,
+}: {
+  bloques: Bloque[];
+  asignadosHoy: Set<string>;
+  onElegir: (codigo: string) => void;
+}) {
+  return (
+    <select
+      value=""
+      onChange={(e) => {
+        if (e.target.value) onElegir(e.target.value);
+      }}
+      style={{
+        fontFamily: FONT_MONO,
+        fontSize: 10.5,
+        color: T.faint,
+        background: "transparent",
+        border: `1px dashed ${T.line}`,
+        borderRadius: 3,
+        padding: "4px 3px",
+        width: "100%",
+        cursor: "pointer",
+      }}
+    >
+      <option value="">+ agregar</option>
+      {bloques.map((b) => (
+        <option key={b.id} value={b.codigo}>
+          {b.codigo} · {b.caudalLs.toFixed(1)} L/s{asignadosHoy.has(b.codigo) ? " (ya programado)" : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function AutoPopoverDiario({
+  sectores,
+  asignadosHoy,
+  generando,
+  onGenerar,
+  onCerrar,
+}: {
+  sectores: Grupo[];
+  asignadosHoy: Set<string>;
+  generando: boolean;
+  onGenerar: (bloquesPorSector: Record<string, string[]>) => void;
+  onCerrar: () => void;
+}) {
+  const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
+  const todosIds = sectores.flatMap((g) => g.bloques.map((b) => b.codigo));
+  const activo = (codigo: string) => seleccion.size === 0 || seleccion.has(codigo);
+
+  const toggle = (codigo: string) => {
+    const s = new Set(seleccion.size === 0 ? todosIds : seleccion);
+    if (s.has(codigo)) s.delete(codigo);
+    else s.add(codigo);
+    setSeleccion(s.size === todosIds.length ? new Set() : s);
+  };
+
+  const generar = () => {
+    const elegidos = seleccion.size === 0 ? todosIds : [...seleccion];
+    const bloquesPorSector: Record<string, string[]> = {};
+    for (const g of sectores) {
+      const lista = g.bloques.map((b) => b.codigo).filter((c) => elegidos.includes(c));
+      if (lista.length) bloquesPorSector[g.sector] = lista;
+    }
+    onGenerar(bloquesPorSector);
+  };
+
+  return (
+    <>
+      <div onClick={onCerrar} style={{ position: "fixed", inset: 0, zIndex: 60 }} />
+      <div
+        style={{
+          position: "absolute",
+          top: "calc(100% + 6px)",
+          left: 0,
+          zIndex: 61,
+          width: 320,
+          background: T.surface,
+          border: `1px solid ${T.line}`,
+          borderRadius: 5,
+          boxShadow: "0 12px 34px rgba(19,42,33,0.18)",
+          padding: 12,
+        }}
+      >
+        <div style={{ fontFamily: FONT_MONO, fontSize: 10, letterSpacing: 0.5, color: T.muted, marginBottom: 6 }}>
+          BLOQUES A PROGRAMAR HOY
+        </div>
+        <div style={{ maxHeight: 220, overflowY: "auto", border: `1px solid ${T.lineSoft}`, borderRadius: 3, padding: "4px 6px", marginBottom: 10 }}>
+          {sectores.map((g) => (
+            <div key={g.sector} style={{ marginBottom: 3 }}>
+              <div style={{ fontFamily: FONT_MONO, fontSize: 9.5, fontWeight: 600, letterSpacing: 0.5, color: T.muted, padding: "2px 0" }}>
+                SECTOR {g.sector}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {g.bloques.map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => toggle(b.codigo)}
+                    title={asignadosHoy.has(b.codigo) ? "ya tiene un turno asignado hoy" : undefined}
+                    style={{
+                      fontFamily: FONT_MONO,
+                      fontSize: 10,
+                      color: activo(b.codigo) ? T.ink : T.faint,
+                      background: activo(b.codigo) ? T.cropSoft : T.bg,
+                      border: `1px solid ${activo(b.codigo) ? T.crop : T.line}`,
+                      borderRadius: 2,
+                      padding: "2px 5px",
+                      cursor: "pointer",
+                      opacity: asignadosHoy.has(b.codigo) ? 0.55 : 1,
+                    }}
+                  >
+                    {b.codigo}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.faint, margin: "0 0 10px" }}>
+          Reparte los bloques elegidos entre los 24 turnos fijos, agrupando por caudal para acercarse a la
+          meta sin pasarse. Prioriza {VENTANA_INICIO}–{VENTANA_FIN}, después la tarde; recién si no alcanza
+          usa la noche. Reemplaza lo que hubiera asignado.
+        </p>
+
+        <button
+          onClick={generar}
+          disabled={generando}
+          style={{
+            width: "100%",
+            fontFamily: FONT_MONO,
+            fontSize: 11.5,
+            fontWeight: 600,
+            color: "#fff",
+            background: T.crop,
+            border: "none",
+            borderRadius: 3,
+            padding: "8px 0",
+            cursor: generando ? "default" : "pointer",
+          }}
+        >
+          {generando ? "generando…" : "generar"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+const overlay: React.CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  background: "rgba(19,42,33,0.35)",
+  display: "grid",
+  placeItems: "center",
+  zIndex: 40,
+  padding: 20,
+};
+const card: React.CSSProperties = {
+  background: T.surface,
+  border: `1px solid ${T.line}`,
+  borderRadius: 6,
+  boxShadow: "0 20px 50px rgba(19,42,33,0.25)",
+  overflow: "hidden",
+  display: "flex",
+  flexDirection: "column",
+};
+const head: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "12px 16px",
+  borderBottom: `1px solid ${T.lineSoft}`,
+};
+const foot: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  padding: "10px 16px",
+  borderTop: `1px solid ${T.lineSoft}`,
+};
+const th: React.CSSProperties = {
+  fontFamily: FONT_MONO,
+  fontSize: 9.5,
+  fontWeight: 600,
+  letterSpacing: 0.4,
+  textTransform: "uppercase",
+  color: T.muted,
+  textAlign: "left",
+  padding: "6px 6px",
+  borderBottom: `1px solid ${T.line}`,
+  position: "sticky",
+  top: 0,
+  background: T.surface,
+};
+const td: React.CSSProperties = {
+  padding: "5px 6px",
+  borderBottom: `1px solid ${T.lineSoft}`,
+  verticalAlign: "middle",
+};

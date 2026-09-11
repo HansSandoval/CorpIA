@@ -1,0 +1,120 @@
+/**
+ * Persistencia local (navegador) de lo que se edita en Planificación, para el
+ * modo mock. Con backend real esto lo maneja `PlanStore` en el servidor.
+ * Mismas formas que `backend/src/planificacion/plan-store.ts`.
+ */
+import type {
+  AnotacionCelda,
+  ConfigAuto,
+  OrigenCelda,
+} from "@/api";
+
+export interface PlanGuardado {
+  et0: (number | null)[];
+  et0Real: (number | null)[];
+  lluvia: (number | null)[];
+  horas: Record<string, (number | null)[]>;
+  origen: Record<string, (OrigenCelda | null)[]>;
+  riegoLargoDia: Record<string, number | null>;
+  config: ConfigAuto;
+  anotaciones: Record<string, AnotacionCelda>;
+}
+
+export interface EtoOverrides {
+  valores: Record<string, number | null>; // "YYYY-MM" -> valor
+  aniosPromedio: number[] | null;
+}
+
+export interface AyudaOverrides {
+  textos: Record<string, string>; // "ZONA-MES" -> texto
+}
+
+/** Override manual por bloque. `proximo`/`frecuenciaDias` en null = calculado/default. */
+export interface RiegoLargoOverrideValor {
+  proximo: string | null;
+  frecuenciaDias: number | null;
+}
+
+const K_PLAN = (campoId: string, lunes: string) => `corpia.plan.${campoId}.${lunes}`;
+const K_ETO = (campoId: string) => `corpia.eto.${campoId}`;
+const K_AYUDA = (campoId: string) => `corpia.ayuda.${campoId}`;
+const K_RIEGO_LARGO = (campoId: string) => `corpia.riegoLargo.${campoId}`;
+const K_PROGRAMA_DIARIO = (campoId: string, fecha: string) => `corpia.programaDiario.${campoId}.${fecha}`;
+
+function leer<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function escribir(key: string, data: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    /* almacenamiento no disponible */
+  }
+}
+
+// ------------------------------------------------------------------ plan semana
+export const leerPlan = (campoId: string, lunes: string): PlanGuardado | null =>
+  leer<PlanGuardado | null>(K_PLAN(campoId, lunes), null);
+
+export const guardarPlan = (campoId: string, lunes: string, plan: PlanGuardado): void =>
+  escribir(K_PLAN(campoId, lunes), plan);
+
+export const hayPlanGuardado = (campoId: string, lunes: string): boolean => {
+  try {
+    return localStorage.getItem(K_PLAN(campoId, lunes)) != null;
+  } catch {
+    return false;
+  }
+};
+
+// --------------------------------------------------------------- ETo histórico
+export const leerEto = (campoId: string): EtoOverrides =>
+  leer<EtoOverrides>(K_ETO(campoId), { valores: {}, aniosPromedio: null });
+
+export const guardarEto = (campoId: string, ov: EtoOverrides): void =>
+  escribir(K_ETO(campoId), ov);
+
+// -------------------------------------------------------------- ayuda contextual
+export const leerAyuda = (campoId: string): AyudaOverrides =>
+  leer<AyudaOverrides>(K_AYUDA(campoId), { textos: {} });
+
+export const guardarAyuda = (campoId: string, ov: AyudaOverrides): void =>
+  escribir(K_AYUDA(campoId), ov);
+
+// ------------------------------------------------------------- riego largo
+/** bloqueId (código) -> override manual (ver `RiegoLargoOverrideValor`). */
+export const leerRiegoLargo = (campoId: string): Record<string, RiegoLargoOverrideValor> =>
+  leer<Record<string, RiegoLargoOverrideValor>>(K_RIEGO_LARGO(campoId), {});
+
+export const guardarRiegoLargo = (campoId: string, ov: Record<string, RiegoLargoOverrideValor>): void =>
+  escribir(K_RIEGO_LARGO(campoId), ov);
+
+// ------------------------------------------------------------- programa diario
+export interface TurnoGuardado {
+  orden: number;
+  horaInicio: string;
+  bloques: string[]; // códigos
+}
+
+export interface ProgramaDiarioGuardado {
+  turnos: TurnoGuardado[];
+  nota: string | null;
+}
+
+export const leerProgramaDiario = (campoId: string, fecha: string): ProgramaDiarioGuardado | null => {
+  const raw = leer<TurnoGuardado[] | ProgramaDiarioGuardado | null>(K_PROGRAMA_DIARIO(campoId, fecha), null);
+  if (raw == null) return null;
+  return Array.isArray(raw) ? { turnos: raw, nota: null } : raw; // Array.isArray: formato antiguo, sin nota
+};
+
+export const guardarProgramaDiario = (
+  campoId: string,
+  fecha: string,
+  turnos: TurnoGuardado[],
+  nota: string | null,
+): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { turnos, nota });

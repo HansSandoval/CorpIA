@@ -1,0 +1,29 @@
+{
+  "_nota_tipo_unidad": "Etiqueta que se muestra en pantalla y en los reportes para la unidad de riego de esta planta ('Bloque', 'Sector', 'Cuartel'...). Solo cambia el texto, no la logica.",
+  "tipo_unidad": "Bloque",
+
+  "_nota_patron_unidad": "Regex que reconoce, dentro del nombre del programa del informe ICC, cuando algo es una unidad de riego (a diferencia de un programa ornamental o de impulsion). DEBE tener el grupo con nombre (?P<codigo>...); el grupo (?P<agrupador>...) es opcional. El valor de abajo es el de esta planta: '625 6252O' -> agrupador '625', codigo '6252O'. Una planta con otro formato de codigo cambia SOLO esta linea.",
+  "patron_unidad": "^(?P<agrupador>\\d{3})\\s+(?P<codigo>\\d{4}[OP])$",
+
+  "_nota_corte": "La jornada es el dia calendario del evento, 00:00 a 23:59 -- lo que se registra un dia es SOLO lo de ese dia. 'hora_corte_jornada' ya no desplaza nada; se deja el valor solo por compatibilidad con codigo que aun lo recibe como parametro.",
+  "hora_corte_jornada": "20:00",
+  "_nota_caudal": "Umbral agronomico, lo define el usuario. Negativo = cuanto puede caer el caudal real bajo el esperado antes de marcar la celda en rojo.",
+  "umbral_desv_caudal_pct": -15.0,
+  "_nota_cumplimiento": "Porcentaje de lo PROGRAMADO que alcanzo a regarse. Bajo este umbral la celda se marca en ambar. Lo programado sale del propio informe (Agua Restante inicial), nunca de una planilla externa.",
+  "umbral_cumplimiento_pct": 90.0,
+  "_nota_respaldo": "Cada .xls que se carga se copia a la carpeta de respaldo antes de procesarse, organizado por ano y con la fecha del primer evento del informe. Es lo que hace seguro el boton Reiniciar. Dejar carpeta_respaldo en blanco usa la carpeta de datos local de la app; se puede apuntar a OneDrive o a una carpeta de red para trazabilidad compartida.",
+  "respaldar_informes": true,
+  "carpeta_respaldo": "",
+  "_nota_riego_largo": "Umbral de horas de la jornada a partir del cual un riego cuenta como 'riego largo'. Ajustar en terreno.",
+  "horas_riego_largo": 6.0,
+  "_nota_ciclo_largo": "Cada cuantos dias corresponde el riego largo.",
+  "dias_ciclo_riego_largo": 15,
+  "_nota_horas_sector": "Supuesto de PLANIFICACION hacia adelante (backend/procesamiento/planificacion.py), no el 'Programado' que sale del ICC. Especifico del layout de esta planta (poniente/oriente); otra planta puede dejarlo con los valores por defecto sin usarlo. Editable por unidad desde la pestana Programacion.",
+  "horas_sector_poniente": 2.0,
+  "horas_sector_oriente": 2.5,
+  "_nota_respaldo_largo": "Si una unidad no tiene NINGUN riego que llegue a horas_riego_largo, se usa su ultimo riego registrado (de cualquier duracion) como fecha de referencia, marcado en ambar y con el aviso de que es una estimacion. Poner en false para dejarla vacia y llenarla solo a mano.",
+  "usar_ultimo_riego_como_largo": true,
+  "_nota_caudal_historico": "Comparacion de caudal contra el promedio historico de la unidad -- columna 'Caudal' en Resumen del informe (verde/rojo), aparte del Flujo Expectativo que ya trae el propio informe ICC. 'archivo_caudal_historico' es relativo a esta carpeta config/ (o una ruta absoluta si se prefiere); si el archivo no existe la app sigue funcionando igual, solo que sin esta comparacion. 'umbral_desv_caudal_historico_pct' es el % de diferencia (en cualquier direccion) contra el promedio historico que dispara la alerta.",
+  "archivo_caudal_historico": "Promedio_Historico_Caudales_Por_Bloque.xlsx",
+  "umbral_desv_caudal_historico_pct": 30.0
+}

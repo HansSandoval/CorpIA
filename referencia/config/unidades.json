@@ -1,0 +1,59 @@
+{
+  "_nota": "Metadata OPCIONAL de las unidades de riego. NO decide que es una unidad de riego -- eso lo hace 'patron_unidad' en ajustes.json contra el nombre del programa del informe ICC. Esta lista solo aporta datos extra (la tasa del emisor) para las unidades que reconoce; una unidad que aparece en el informe pero no esta aqui se procesa igual, solo que sin tasa.",
+  "_nota_tasa": "tasa_mm_h se extrajo de formulas de planilla. CONFIRMAR que siga vigente antes de usar los mm en decisiones.",
+  "_json_no_admite_comentarios": "los campos que empiezan con guion bajo se ignoran",
+  "unidades": [
+    { "codigo": "6001P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6002P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 1.99 },
+    { "codigo": "6003P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6004P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6005P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6006P", "agrupador": "600", "orientacion": "P", "tasa_mm_h": 2.22 },
+
+    { "codigo": "6251O", "agrupador": "625", "orientacion": "O", "tasa_mm_h": 1.77 },
+    { "codigo": "6252O", "agrupador": "625", "orientacion": "O", "tasa_mm_h": 2.22 },
+    { "codigo": "6253O", "agrupador": "625", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6254O", "agrupador": "625", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6251P", "agrupador": "625", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6252P", "agrupador": "625", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6253P", "agrupador": "625", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6254P", "agrupador": "625", "orientacion": "P", "tasa_mm_h": 2.66 },
+
+    { "codigo": "6501O", "agrupador": "650", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6502O", "agrupador": "650", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6503O", "agrupador": "650", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6504O", "agrupador": "650", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6505O", "agrupador": "650", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6501P", "agrupador": "650", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6502P", "agrupador": "650", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6503P", "agrupador": "650", "orientacion": "P", "tasa_mm_h": 2.66 },
+
+    { "codigo": "6751O", "agrupador": "675", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6752O", "agrupador": "675", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6753O", "agrupador": "675", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6754O", "agrupador": "675", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "6751P", "agrupador": "675", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6752P", "agrupador": "675", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "6753P", "agrupador": "675", "orientacion": "P", "tasa_mm_h": 2.66 },
+
+    { "codigo": "7001O", "agrupador": "700", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7002O", "agrupador": "700", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7003O", "agrupador": "700", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7004O", "agrupador": "700", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7005O", "agrupador": "700", "orientacion": "O", "tasa_mm_h": 2.66 },
+
+    { "codigo": "7251P", "agrupador": "725", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "7252P", "agrupador": "725", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "7253P", "agrupador": "725", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "7254P", "agrupador": "725", "orientacion": "P", "tasa_mm_h": 2.66 },
+    { "codigo": "7251O", "agrupador": "725", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7252O", "agrupador": "725", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7253O", "agrupador": "725", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7254O", "agrupador": "725", "orientacion": "O", "tasa_mm_h": 2.66 },
+
+    { "codigo": "7501O", "agrupador": "750", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7502O", "agrupador": "750", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7503O", "agrupador": "750", "orientacion": "O", "tasa_mm_h": 2.66 },
+    { "codigo": "7504O", "agrupador": "750", "orientacion": "O", "tasa_mm_h": 2.66 }
+  ]
+}

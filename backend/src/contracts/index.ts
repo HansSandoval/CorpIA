@@ -1,0 +1,302 @@
+/**
+ * Contrato de la API. El backend debe devolver exactamente estas formas.
+ * Mientras no exista, `api/mock.ts` las arma desde `src/data`.
+ */
+
+export interface Campo {
+  id: string;
+  nombre: string;
+  cuenta?: string;
+}
+
+export interface Bloque {
+  id: string;
+  codigo: string;
+  campoId: string;
+  sector: string;
+  orientacion: "O" | "P";
+  especie: string;
+  variedad: string;
+  anioPlantacion: number | null;
+  superficieHa: number | null;
+  ppSistemaMmh: number;
+  horasNormales: number | null;
+  /** mm que aporta un riego estándar del bloque = pp_sistema × horas_normales */
+  mmPorRiego: number;
+  /** Caudal del bloque abierto (BD col "litros por segundo"). Usado por la
+   * programación diaria para no salirse de la ventana de caudal del sistema. */
+  caudalLs: number;
+}
+
+/** Referencia agronómica: cuántos riegos toca al mes según el estado del cultivo. */
+export interface PlantillaMes {
+  mes: string;
+  mesNum: number;
+  estadoFenologico: string;
+  pctReposicion: number;
+  mmRiego: number;
+  riegosLargos: string;
+  etoHistorico: number;
+}
+export interface Plantilla {
+  id: string; // ORIENTE | CENTRO | PONIENTE
+  campoId: string;
+  nombre: string;
+  meses: PlantillaMes[];
+}
+
+/**
+ * Lo que el sistema tiene cargado para una semana — punto de partida del plan.
+ * `et0` = teórico (histórico). `et0Real` = medido de verdad (WiseConn/
+ * DropControl en Fase 2; hoy, si el Excel trae el dato — `null` = sin dato,
+ * "–" en pantalla). El cálculo de reposición usa `et0Real` cuando hay dato
+ * ese día, si no cae al teórico.
+ */
+export interface SemanaDatos {
+  lunes: string;
+  dias: string[]; // 7 ISO
+  et0: (number | null)[]; // 7 — teórico
+  et0Real: (number | null)[]; // 7 — medido; null = sin dato aún
+  lluvia: (number | null)[]; // 7
+  horas: Record<string, (number | null)[]>; // bloqueId -> 7
+}
+
+// --------------------------------------------------------------- planificación
+// Ver PLANIFICACION_DISEÑO.md §4-§6.
+
+export type ColorCelda = "rojo" | "amarillo" | "azul" | "verde";
+export type OrigenCelda = "auto" | "manual";
+export type ModoAuto = "frecuencia" | "historico";
+
+export interface AnotacionCelda {
+  color: ColorCelda | null;
+  nota: string;
+}
+
+export interface ConfigAuto {
+  modo: ModoAuto;
+  frecuenciaDias: number; // usado con modo="frecuencia"
+}
+
+/** Plan de una semana: el punto de partida del sistema fusionado con lo guardado. */
+export interface PlanSemana {
+  lunes: string;
+  dias: string[]; // 7 ISO
+  et0: (number | null)[]; // 7 — teórico (histórico)
+  et0Real: (number | null)[]; // 7 — medido; null = sin dato aún ("–")
+  lluvia: (number | null)[]; // 7
+  horas: Record<string, (number | null)[]>; // bloqueId -> 7
+  origen: Record<string, (OrigenCelda | null)[]>; // bloqueId -> 7
+  riegoLargoDia: Record<string, number | null>; // bloqueId -> índice 0-6 o null
+  config: ConfigAuto;
+  anotaciones: Record<string, AnotacionCelda>; // `${bloqueId}|${dia}` -> anotación
+  guardado: boolean; // ¿existe un plan guardado para esta semana?
+}
+
+/** Cuerpo del PUT que guarda el plan (sin `dias`/`guardado`, que son derivados). */
+export interface PlanSemanaInput {
+  lunes: string;
+  et0: (number | null)[];
+  et0Real: (number | null)[];
+  lluvia: (number | null)[];
+  horas: Record<string, (number | null)[]>;
+  origen: Record<string, (OrigenCelda | null)[]>;
+  riegoLargoDia: Record<string, number | null>;
+  config: ConfigAuto;
+  anotaciones: Record<string, AnotacionCelda>;
+}
+
+export interface AutoPlanRequest {
+  lunes: string;
+  modo: ModoAuto;
+  frecuenciaDias?: number;
+  /** Acotar la generación a un rango de fechas ISO (inclusive). Por defecto,
+   *  toda la semana. Útil sobre todo en modo frecuencia. */
+  desde?: string;
+  hasta?: string;
+  /** Solo generar para estos bloques (códigos). Por defecto, todos. */
+  bloques?: string[];
+  /**
+   * Estado actual de la grilla (lo que el usuario ve). Si falta, se usa lo
+   * guardado. El automático planifica toda la semana salvo los días que ya
+   * tienen un riego registrado (origen null + valor); esos se conservan.
+   */
+  horasActuales?: Record<string, (number | null)[]>;
+  origenActual?: Record<string, (OrigenCelda | null)[]>;
+}
+
+export interface AutoPlanResultado {
+  horas: Record<string, (number | null)[]>;
+  origen: Record<string, (OrigenCelda | null)[]>;
+  riegoLargoDia: Record<string, number | null>;
+  /** Celdas editadas a mano que la propuesta cambiaría. */
+  conflictos: { bloqueId: string; dia: number }[];
+}
+
+/** ETo histórico editable: valores por mes/año + qué años entran al promedio. */
+export interface EtoHistorico {
+  anios: number[];
+  aniosPromedio: number[];
+  meses: EtoHistoricoMes[]; // `promedio` derivado de `aniosPromedio`
+}
+
+export interface EtoHistoricoInput {
+  valores?: { mes: number; anio: number; eto: number | null }[];
+  aniosPromedio?: number[];
+}
+
+export interface AyudaContextual {
+  zona: "ORIENTE" | "PONIENTE";
+  mes: number; // 1-12
+  texto: string;
+}
+
+export interface CaudalimetroMes {
+  bloqueId: string;
+  anio: number;
+  mes: number;
+  m3: number | null;
+  mm: number | null; // m3 / (superficieHa * 10)
+}
+
+export interface EtoHistoricoMes {
+  mes: string;
+  mesNum: number;
+  porAnio: Record<string, number | null>;
+  promedio: number | null;
+}
+
+export interface ClimaDia {
+  fecha: string;
+  eto: number | null;
+  precipitacionMm: number | null;
+}
+
+export interface RegistroDia {
+  fecha: string;
+  bloqueId: string;
+  horasRiego: number;
+}
+
+export interface RegistroMes {
+  bloqueId: string;
+  anioMes: string;
+  horas: number;
+  diasRegados: number;
+  mmAplicados: number;
+  m3Teoricos: number | null;
+  m3Reales: number | null;
+}
+
+export interface RiegoLargoBloque {
+  bloqueId: string;
+  ultimo: string | null;
+  horas: number | null;
+  frecuenciaDias: number;
+  proximo: string | null;
+  diasParaProximo: number | null;
+}
+
+/**
+ * Patch parcial del override manual de un bloque: clave ausente = no la toca,
+ * `null` explícito = la borra (vuelve al calculado/default). `proximo` fija
+ * la fecha exacta; `frecuenciaDias` cambia el ciclo (default 15 días) con el
+ * que se recalcula `próximo = último + frecuencia` mientras no haya un
+ * `proximo` fijado.
+ */
+export interface RiegoLargoInput {
+  bloqueId: string;
+  proximo?: string | null;
+  frecuenciaDias?: number | null;
+}
+
+export interface ResumenCampo {
+  campoId: string;
+  anioMes: string;
+  reposicionMes: number | null;
+  bloquesConRiego: number;
+  bloquesTotal: number;
+  demandaMes: number | null;
+  m3Mes: number | null;
+  ultimoRiegoLargo: { fecha: string; diasAtras: number } | null;
+  reposicionPorBloque: {
+    bloqueId: string;
+    horas: number;
+    mmAplicados: number;
+    mmMeta: number;
+    reposicionPct: number;
+  }[];
+  temporadaPorBloque: {
+    bloqueId: string;
+    horas: number;
+    mmAplicados: number;
+    m3Reales: number | null;
+  }[];
+}
+
+// ------------------------------------------------------------ programa diario
+/**
+ * Programación diaria: qué bloque se abre en cada turno de un día concreto,
+ * para no salirse de la ventana de caudal del sistema. Un turno tiene a lo
+ * más un bloque por sector (una sola válvula abierta por sector a la vez).
+ *
+ * Los turnos son **fijos**: siempre estos 24, en este orden, todos los días
+ * — no se agregan, quitan ni cambian de hora. Lo único editable es qué
+ * bloque va en cada turno×sector. `VENTANA_INICIO`/`VENTANA_FIN` marcan el
+ * horario conveniente de riego, con personal en planta (08:30-16:30); fuera
+ * de esa ventana el riego sigue solo (controlador automático), así que un
+ * turno ahí no implica horas extra de nadie — es solo una referencia visual.
+ *
+ * El generador automático (`generarProgramaDiario`) prioriza los turnos en
+ * 3 niveles: 1° `VENTANA_INICIO`–`VENTANA_FIN` (horario conveniente), 2° la
+ * tarde hasta `HORA_TARDE_FIN`, y recién al final la noche — solo si no
+ * alcanzó en los dos anteriores.
+ * Ver PLANIFICACION_DISEÑO.md (programa diario) y CAUDAL_MIN/CAUDAL_MAX abajo.
+ */
+export const CAUDAL_MIN_LS = 68;
+export const CAUDAL_MAX_LS = 82;
+export const VENTANA_INICIO = "08:30";
+export const VENTANA_FIN = "16:30";
+export const HORA_TARDE_FIN = "19:30";
+
+export const TURNOS_FIJOS: readonly string[] = [
+  "17:30", "18:30", "19:30", "20:30", "21:30", "22:30", "23:30",
+  "00:30", "01:30", "02:30", "03:30", "04:30", "05:30", "06:30", "07:30",
+  "08:30", "09:30", "10:30", "11:30", "12:30", "13:30", "14:30", "15:30", "16:30",
+];
+
+export interface ProgramaDiarioTurno {
+  orden: number; // índice en TURNOS_FIJOS
+  horaInicio: string; // "HH:MM" — siempre TURNOS_FIJOS[orden]
+  bloques: string[]; // códigos de bloque, a lo más uno por sector
+}
+
+export interface ProgramaDiario {
+  fecha: string; // YYYY-MM-DD
+  turnos: ProgramaDiarioTurno[]; // siempre los 24 de TURNOS_FIJOS, en orden
+  guardado: boolean;
+  /** Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado). */
+  nota: string;
+}
+
+export interface ProgramaDiarioInput {
+  fecha: string;
+  /** Una entrada por turno de TURNOS_FIJOS (24), con lo que quedó asignado. */
+  turnos: { orden: number; bloques: string[] }[];
+  nota?: string;
+}
+
+/** Texto por defecto de `nota` para un día que todavía no se ha guardado nunca. */
+export const NOTA_PROGRAMA_DIARIO_DEFECTO =
+  "RETOMAR RIEGOS SUSPENDIDOS DEL IRRINET Y LUEGO CONTINUAR ESTE PROGRAMA. TACHAR BLOQUES A MEDIDA QUE SE VAN REGANDO, SI UN BLOQUE QUEDA ATRASADO REGAR EN EL SIGUIENTE TURNO";
+
+/** `bloquesPorSector`: códigos pendientes por sector, en el orden a asignar. */
+export interface ProgramaDiarioAutoRequest {
+  fecha: string;
+  bloquesPorSector: Record<string, string[]>;
+}
+
+export interface ProgramaDiarioAutoResultado {
+  turnos: { orden: number; bloques: string[] }[];
+  avisos: string[];
+}
