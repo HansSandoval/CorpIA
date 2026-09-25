@@ -277,8 +277,12 @@ export interface RiegoLargoBloque {
 
 export const MARGEN_CUMPLIMIENTO = 0.06; // ±6%
 
-export type EstadoCumplimiento = "ok" | "bajo" | "sobre" | "no_regado" | "sin_plan";
-export type FuenteRegistro = "manual" | "wiseconn" | "icc_pro";
+/**
+ * `pendiente` = día con plan que todavía no se puede evaluar (hoy o futuro,
+ * sin registro aún). Igual que `sin_plan`, no entra al estado del bloque ni a
+ * los indicadores.
+ */
+export type EstadoCumplimiento = "ok" | "bajo" | "sobre" | "no_regado" | "sin_plan" | "pendiente";
 
 export interface ComparacionCelda {
   bloqueId: string;
@@ -289,12 +293,22 @@ export interface ComparacionCelda {
   estado: EstadoCumplimiento;
 }
 
+/** `simulado` = riego generado para demostración mientras no llegan datos reales (ver `simulador.logic.ts`). */
+export type FuenteRegistro = "manual" | "wiseconn" | "icc_pro" | "simulado";
+
 export interface ResumenBloqueComparacion {
   bloqueId: string;
   dias: ComparacionCelda[];
   planificadoTotal: number;
   regadoTotal: number;
   estado: EstadoCumplimiento; // agregado del rango — el peor estado de sus días con plan
+  /** Horas planificadas / regadas solo en días evaluables (con plan y no pendientes). */
+  planEvaluado: number;
+  regadoEvaluado: number;
+  /** (regadoEvaluado − planEvaluado) / planEvaluado, en %; null sin días evaluables. */
+  desviacionPct: number | null;
+  /** Horas regadas en días sin plan (riego fuera de programa). */
+  regadoFueraDePlan: number;
 }
 
 export interface ComparacionRiego {
@@ -302,6 +316,143 @@ export interface ComparacionRiego {
   hasta: string;
   margen: number;
   bloques: ResumenBloqueComparacion[];
+  /** Indicadores agregados del rango (campo, sectores, bloques críticos). */
+  indicadores: IndicadoresCumplimiento;
+  /** true si alguna celda usa riego simulado. */
+  simulado: boolean;
+}
+
+// ------------------------------------------------------ indicadores de riego
+
+export type Semaforo = "ok" | "atencion" | "critico" | "sin_datos";
+
+/** Umbrales del semáforo de cumplimiento (% de días-bloque dentro de ±margen). */
+export const UMBRAL_CUMPLIMIENTO_OK = 90;
+export const UMBRAL_CUMPLIMIENTO_ATENCION = 75;
+
+export interface IndicadoresBase {
+  /** Días-bloque con plan ya evaluables (no pendientes). */
+  diasEvaluados: number;
+  diasOk: number;
+  /** diasOk / diasEvaluados, %; null sin días evaluables. */
+  cumplimientoPct: number | null;
+  horasPlan: number;
+  horasRegadas: number;
+  /** Desviación neta del agua aplicada vs. planificada, %. */
+  desviacionPct: number | null;
+  diasNoRegados: number;
+  diasBajo: number;
+  diasSobre: number;
+  semaforo: Semaforo;
+}
+
+export interface SectorCumplimiento extends IndicadoresBase {
+  sector: string;
+  bloques: number;
+}
+
+export interface BloqueCritico {
+  bloqueId: string;
+  sector: string;
+  estado: EstadoCumplimiento;
+  desviacionPct: number | null;
+  diasNoRegados: number;
+  diasFuera: number; // días fuera de ±margen (bajo + sobre)
+  horasPlan: number;
+  horasRegadas: number;
+}
+
+export interface IndicadoresCumplimiento extends IndicadoresBase {
+  mmPlan: number;
+  mmRegados: number;
+  m3Plan: number;
+  m3Regados: number;
+  horasFueraDePlan: number;
+  diasPendientes: number;
+  /** Bloques por estado agregado del rango. */
+  bloquesPorEstado: Record<EstadoCumplimiento, number>;
+  porSector: SectorCumplimiento[];
+  /** Bloques con problemas, del más grave al menos grave. */
+  criticos: BloqueCritico[];
+}
+
+export interface SemanaCumplimiento extends IndicadoresBase {
+  lunes: string;
+  numero: number;
+  simulado: boolean;
+}
+
+// ---------------------------------------------------------- resumen ejecutivo
+// Se arma por secciones independientes (riego, clima… y más adelante
+// fertilización u otras). Cada sección entrega un modelo genérico (KPIs,
+// alertas, series, tablas) que el panel, el correo y el PDF saben dibujar sin
+// conocer la sección; `datos` lleva lo específico para el panel interactivo.
+
+export type TonoReporte = "ok" | "atencion" | "critico" | "neutro";
+
+export interface KpiReporte {
+  etiqueta: string;
+  valor: string;
+  unidad?: string;
+  detalle?: string;
+  tono?: TonoReporte;
+}
+
+export interface SerieReporte {
+  titulo: string;
+  unidad: string;
+  etiquetas: string[];
+  valores: (number | null)[];
+  /** Línea de referencia (meta). */
+  meta?: number;
+  /** Segunda serie opcional para comparar (p. ej. plan vs. regado). */
+  comparar?: { nombre: string; valores: (number | null)[] };
+  nombre?: string;
+}
+
+export interface TablaReporte {
+  titulo: string;
+  columnas: { titulo: string; alinear?: "izq" | "der" }[];
+  filas: { celdas: string[]; tono?: TonoReporte }[];
+}
+
+export interface SeccionResumen<D = unknown> {
+  id: string;
+  titulo: string;
+  semaforo: Semaforo;
+  /** Frase corta con la lectura principal de la sección. */
+  titular: string;
+  simulado?: boolean;
+  kpis: KpiReporte[];
+  alertas: string[];
+  series: SerieReporte[];
+  tablas: TablaReporte[];
+  datos?: D;
+}
+
+export interface DatosResumenRiego {
+  indicadores: IndicadoresCumplimiento;
+  tendencia: SemanaCumplimiento[];
+  riegoLargoAtrasados: { bloqueId: string; diasAtraso: number }[];
+}
+
+export interface ResumenEjecutivo {
+  campo: { id: string; nombre: string };
+  generadoEn: string; // ISO datetime
+  periodo: { lunes: string; desde: string; hasta: string; numero: number; evaluadoHasta: string };
+  simulado: boolean;
+  secciones: SeccionResumen[];
+}
+
+export interface EnviarResumenInput {
+  destinatarios: string[];
+  lunes?: string;
+}
+
+export interface EnviarResumenResultado {
+  enviados: number;
+  /** false cuando no hay SMTP configurado: el correo quedó solo en el log del servidor. */
+  smtpConfigurado: boolean;
 }
 
 /**

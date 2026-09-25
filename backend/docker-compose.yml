@@ -35,6 +35,8 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Riego simulado (demo hasta conectar el ICC): apagado salvo que se pida.
+      RIEGO_SIMULADO: ${RIEGO_SIMULADO:-false}
       ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
       ADMIN_INICIAL_NOMBRE: ${ADMIN_INICIAL_NOMBRE:-}
       TZ: America/Santiago

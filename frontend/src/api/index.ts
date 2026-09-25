@@ -23,6 +23,10 @@ import type {
   ProgramaDiarioAutoResultado,
   ProgramaDiarioInput,
   ComparacionRiego,
+  EnviarResumenInput,
+  EnviarResumenResultado,
+  ResumenEjecutivo,
+  SemanaCumplimiento,
   MesRegistro,
   RegistroDia,
   RegistroMes,
@@ -96,6 +100,23 @@ export const api = {
     return USE_MOCK
       ? demora(mock.mockComparacionRiego(campoId, desde, hasta))
       : http(`/campos/${campoId}/riego/comparacion`, { desde, hasta });
+  },
+  /** Cumplimiento semana a semana: `semanas` (1-13) que terminan en la semana de `lunes`. */
+  tendenciaRiego(campoId: string, semanas = 8, lunes?: string): Promise<SemanaCumplimiento[]> {
+    return USE_MOCK
+      ? demora(mock.mockTendenciaRiego(campoId, semanas, lunes))
+      : http(`/campos/${campoId}/riego/tendencia`, { semanas, lunes });
+  },
+  /** Resumen ejecutivo por secciones (riego, clima…). Sin `lunes`, la semana del último día cerrado. */
+  resumenEjecutivo(campoId: string, lunes?: string): Promise<ResumenEjecutivo> {
+    return USE_MOCK
+      ? demora(mock.mockResumenEjecutivo(campoId, lunes))
+      : http(`/campos/${campoId}/resumen/ejecutivo`, { lunes });
+  },
+  enviarResumen(campoId: string, input: EnviarResumenInput): Promise<EnviarResumenResultado> {
+    return USE_MOCK
+      ? demora(mock.mockEnviarResumen(), 300)
+      : send("POST", `/campos/${campoId}/resumen/ejecutivo/enviar`, input);
   },
 
   // ----------------------------------------------------------- planificación

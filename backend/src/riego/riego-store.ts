@@ -17,7 +17,8 @@ export interface RegistroGuardado {
   bloqueId: string; // código
   fecha: string; // ISO
   horasRiego: number;
-  fuente: FuenteRegistro;
+  /** Nunca `simulado`: el riego simulado no se guarda, se calcula al vuelo. */
+  fuente: Exclude<FuenteRegistro, "simulado">;
   esRiegoLargo: boolean;
 }
 
@@ -102,7 +103,7 @@ export class RiegoStore {
       bloqueId: f.bloque.codigo,
       fecha: f.fecha.toISOString().slice(0, 10),
       horasRiego: Number(f.horasRiego),
-      fuente: f.fuente as FuenteRegistro,
+      fuente: f.fuente,
       esRiegoLargo: f.esRiegoLargo,
     }));
   }

@@ -13,3 +13,4 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "corpia-test-data-"));
 process.env.JWT_SECRET ??= "solo-para-tests-no-usar-en-produccion";
 process.env.LOGIN_LIMITE_POR_MINUTO = "10000";
 process.env.RECUPERACION_LIMITE_15MIN = "10000";
+process.env.RESUMEN_ENVIOS_10MIN ??= "20";

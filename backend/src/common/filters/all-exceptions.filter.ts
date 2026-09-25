@@ -19,6 +19,31 @@ interface RespuestaError {
   path: string;
 }
 
+const MENSAJES_CUERPO: Record<string, { status: number; error: string; message: string }> = {
+  "entity.too.large": { status: 413, error: "Payload Too Large", message: "El cuerpo de la solicitud es demasiado grande." },
+  "entity.parse.failed": { status: 400, error: "Bad Request", message: "El cuerpo de la solicitud no es JSON válido." },
+  "encoding.unsupported": { status: 415, error: "Unsupported Media Type", message: "Codificación no soportada." },
+  "charset.unsupported": { status: 415, error: "Unsupported Media Type", message: "Juego de caracteres no soportado." },
+};
+
+/** Mensajes de `JSON.parse` de V8 (Node 18-22). */
+const ERROR_PARSER_JSON = /Unexpected (token|end of JSON|non-whitespace|string in JSON|number in JSON)|is not valid JSON|Bad (control|escaped) character|Expected .* in JSON/;
+
+/** Error 4xx de body-parser (trae `type`, `status` y `expose`); null si no lo es. Mensaje propio, nunca el crudo. */
+function errorDeCliente(e: unknown): { status: number; error: string; message: string } | null {
+  if (typeof e !== "object" || e === null) return null;
+  const x = e as { type?: unknown; status?: unknown; expose?: unknown };
+  const status = typeof x.status === "number" ? x.status : NaN;
+  if (x.expose !== true || !(status >= 400 && status < 500)) return null;
+  return (
+    (typeof x.type === "string" ? MENSAJES_CUERPO[x.type] : undefined) ?? {
+      status,
+      error: "Bad Request",
+      message: "Solicitud inválida.",
+    }
+  );
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly log = new Logger("ExceptionFilter");
@@ -60,6 +85,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // HttpException (incluye lo que arma ValidationPipe en 400, y los
     // NotFoundException/ConflictException/etc. que lanzan los servicios).
     if (exception instanceof HttpException) {
+      // Nest envuelve el error del parser de JSON en un 400 con el mensaje
+      // crudo de V8 ("Unexpected end of JSON input", "…is not valid JSON"):
+      // se reemplaza por uno propio.
+      const delCuerpo =
+        errorDeCliente(exception.cause) ??
+        (exception.getStatus() === 400 && ERROR_PARSER_JSON.test(exception.message) ? MENSAJES_CUERPO["entity.parse.failed"] : null);
+      if (delCuerpo) return { ...delCuerpo, logAsError: false };
       const status = exception.getStatus();
       const respuesta = exception.getResponse();
       // Las excepciones propias de Nest (BadRequestException, etc.) ya traen
@@ -98,6 +130,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     ) {
       return { status: 500, error: "Internal Server Error", message: "Error de base de datos.", logAsError: true };
     }
+
+    // Errores del lector del cuerpo (body-parser): cuerpo demasiado grande,
+    // JSON mal formado, charset no soportado… Son culpa del cliente (4xx),
+    // no del servidor: antes salían como 500.
+    const cliente = errorDeCliente(exception);
+    if (cliente) return { ...cliente, logAsError: false };
 
     // Cualquier otra cosa: 500 genérico, sin exponer el mensaje real.
     return { status: 500, error: "Internal Server Error", message: "Error interno.", logAsError: true };

@@ -7,6 +7,10 @@ import { EXCEL, MES_NUM, NUM_MES } from "@/data/excel";
 import { diasEntre, semanaDe, sumarDias } from "@/lib/semana";
 import { calcularSemana } from "@/lib/reposicion";
 import { compararRiego, type RegadoDia } from "@/lib/comparacionRiego";
+import { indicadores, recortar, tendenciaSemanal, type InfoBloque } from "@/lib/cumplimientoRiego";
+import { simularHoras } from "@/lib/simuladorRiego";
+import { construirSeccionRiego } from "@/lib/seccionRiego";
+import { construirSeccionClima } from "@/lib/seccionClima";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
 import { generarProgramaDiario } from "@/lib/programaDiario";
 import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_FIJOS } from "./types";
@@ -48,6 +52,9 @@ import type {
   ResumenCampo,
   RiegoLargoBloque,
   SemanaDatos,
+  EnviarResumenResultado,
+  ResumenEjecutivo,
+  SemanaCumplimiento,
 } from "./types";
 import { MARGEN_CUMPLIMIENTO } from "./types";
 
@@ -540,8 +547,63 @@ export function mockGuardarPlan(campoId = CAMPO_ID, input: PlanSemanaInput): Pla
 export function mockComparacionRiego(campoId = CAMPO_ID, desde?: string, hasta?: string): ComparacionRiego {
   const desdeIso = desde ?? semanaDe(hoy()).lunes;
   const hastaIso = hasta ?? sumarDias(semanaDe(hoy()).lunes, 6);
+  const { base, info, simulado } = mockComparacionBase(campoId, desdeIso, hastaIso);
+  return { ...base, indicadores: indicadores(base, info), simulado };
+}
+
+export function mockTendenciaRiego(campoId = CAMPO_ID, semanas = 8, hastaLunes?: string): SemanaCumplimiento[] {
+  const ultimo = semanaDe(hastaLunes ?? hoy()).lunes;
+  const primero = sumarDias(ultimo, -7 * (semanas - 1));
+  const { base } = mockComparacionBase(campoId, primero, sumarDias(ultimo, 6));
+  const lista = Array.from({ length: semanas }, (_, i) => {
+    const s = semanaDe(sumarDias(primero, 7 * i));
+    return { lunes: s.lunes, domingo: s.dias[6], numero: s.numero };
+  });
+  return tendenciaSemanal(base, lista);
+}
+
+/** Igual que `ResumenEjecutivoService.construir` del backend, con las mismas secciones. */
+export function mockResumenEjecutivo(campoId = CAMPO_ID, lunesPedido?: string): ResumenEjecutivo {
+  const h = hoy();
+  const ayer = sumarDias(h, -1);
+  const s = semanaDe(lunesPedido ?? ayer);
+  const domingo = s.dias[6];
+  const evaluadoHasta = domingo < ayer ? domingo : ayer < s.lunes ? sumarDias(s.lunes, -1) : ayer;
+  const semana = mockComparacionBase(campoId, s.lunes, domingo);
+  const tendencia = mockTendenciaRiego(campoId, 8, s.lunes);
+  const riego = construirSeccionRiego({
+    indicadores: indicadores(recortar(semana.base, s.lunes, evaluadoHasta), semana.info),
+    tendencia,
+    riegoLargoAtrasados: mockRiegoLargo(campoId)
+      .filter((l) => l.diasParaProximo != null && l.diasParaProximo < 0)
+      .map((l) => ({ bloqueId: l.bloqueId, diasAtraso: -(l.diasParaProximo as number) }))
+      .sort((a, b) => b.diasAtraso - a.diasAtraso),
+    margenPct: Math.round(MARGEN_CUMPLIMIENTO * 100),
+    simulado: semana.simulado || tendencia.some((t) => t.simulado),
+    bloquesTotal: semana.info.length,
+  });
+  const sd = mockSemanaDatos(s.lunes);
+  const clima = construirSeccionClima({ dias: sd.dias, etoTeorica: sd.et0, etoReal: sd.et0Real, lluvia: sd.lluvia });
+  const campo = mockCampos().find((c) => c.id === campoId) ?? mockCampos()[0];
+  return {
+    campo: { id: campo.id, nombre: campo.nombre },
+    generadoEn: new Date().toISOString(),
+    periodo: { lunes: s.lunes, desde: s.lunes, hasta: domingo, numero: s.numero, evaluadoHasta },
+    simulado: !!riego.simulado,
+    secciones: [riego, clima],
+  };
+}
+
+/** Plan guardado + registro real + riego simulado en los días sin datos (misma regla que el backend). */
+function mockComparacionBase(campoId: string, desdeIso: string, hastaIso: string) {
   const fechas = Array.from({ length: diasEntre(desdeIso, hastaIso) + 1 }, (_, i) => sumarDias(desdeIso, i));
-  const bloques = mockBloques(campoId).map((b) => b.id);
+  const info: InfoBloque[] = mockBloques(campoId).map((b) => ({
+    codigo: b.id,
+    sector: b.sector,
+    ppSistemaMmh: b.ppSistemaMmh,
+    caudalLs: b.caudalLs,
+  }));
+  const bloques = info.map((b) => b.codigo);
 
   const planificado: Record<string, (number | null)[]> = {};
   for (const b of bloques) planificado[b] = fechas.map(() => null);
@@ -557,13 +619,34 @@ export function mockComparacionRiego(campoId = CAMPO_ID, desde?: string, hasta?:
 
   const regado: Record<string, (RegadoDia | null)[]> = {};
   for (const b of bloques) regado[b] = fechas.map(() => null);
-  for (const r of mockRegistroDiario(desdeIso, hastaIso)) {
+  const registro = mockRegistroDiario(desdeIso, hastaIso);
+  for (const r of registro) {
     const idx = fechas.indexOf(r.fecha);
     if (idx < 0 || !(r.bloqueId in regado) || r.horasRiego <= 0) continue;
     regado[r.bloqueId][idx] = { horas: r.horasRiego, fuente: "manual" };
   }
 
-  return compararRiego({ fechas, bloques, planificado, regado, margen: MARGEN_CUMPLIMIENTO });
+  // Simulado: días ya cerrados (máx. 180 atrás) sin ningún registro real en el campo.
+  const h = hoy();
+  const ventanaDesde = sumarDias(h, -180);
+  const conDatos = new Set(registro.map((r) => r.fecha));
+  let simulado = false;
+  for (const b of bloques) {
+    fechas.forEach((fecha, j) => {
+      const plan = planificado[b][j];
+      if (!plan || plan <= 0 || conDatos.has(fecha) || fecha < ventanaDesde || fecha >= h) return;
+      simulado = true;
+      const horas = simularHoras(b, fecha, plan);
+      regado[b][j] = horas > 0 ? { horas, fuente: "simulado" } : null;
+    });
+  }
+
+  const base = compararRiego({ fechas, bloques, planificado, regado, margen: MARGEN_CUMPLIMIENTO, hoy: h });
+  return { base, info, simulado };
+}
+
+export function mockEnviarResumen(): EnviarResumenResultado {
+  return { enviados: 0, smtpConfigurado: false };
 }
 
 export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlanResultado {

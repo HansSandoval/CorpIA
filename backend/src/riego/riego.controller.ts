@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Put, Query, UseGuards } from "@nestjs/com
 import { CampoAccessGuard } from "../common/guards/campo-access.guard";
 import { RiegoService } from "./riego.service";
 import { RiegoLargoInputDto } from "./dto/riego-largo-input.dto";
-import { AnioQueryDto, RangoFechasQueryDto } from "../common/dto/queries.dto";
+import { AnioQueryDto, RangoFechasQueryDto, TendenciaQueryDto } from "../common/dto/queries.dto";
 
 @Controller("campos/:campoId/riego")
 @UseGuards(CampoAccessGuard)
@@ -34,6 +34,12 @@ export class RiegoController {
   @Get("comparacion")
   comparacion(@Param("campoId") campoId: string, @Query() query: RangoFechasQueryDto) {
     return this.riego.compararConPlan(campoId, query.desde, query.hasta);
+  }
+
+  /** Cumplimiento semana a semana (`semanas` hasta la semana de `lunes`; por defecto 8 hasta la actual). */
+  @Get("tendencia")
+  tendencia(@Param("campoId") campoId: string, @Query() query: TendenciaQueryDto) {
+    return this.riego.tendencia(campoId, query.semanas, query.lunes);
   }
 
   @Put("largo")

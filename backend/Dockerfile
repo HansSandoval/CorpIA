@@ -21,6 +21,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY nest-cli.json ./nest-cli.json
+COPY assets ./assets
 
 EXPOSE 3000
 

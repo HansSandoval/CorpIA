@@ -163,6 +163,17 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
       const c = await entrar(`${u}@test.cl`);
       await escribir(c).expect(esperado);
     });
+
+    it("auditor puede enviar el resumen ejecutivo (no modifica datos)", async () => {
+      const c = await entrar("auditor@test.cl");
+      const res = await http()
+        .post(`/campos/${CAMPO_CODIGO}/resumen/ejecutivo/enviar`)
+        .set("Cookie", c)
+        .set("x-corpia", "1")
+        .send({ destinatarios: ["gerencia@test.cl"] })
+        .expect(200);
+      expect(res.body).toEqual({ enviados: 0, smtpConfigurado: false });
+    });
   });
 
   describe("administración de usuarios", () => {

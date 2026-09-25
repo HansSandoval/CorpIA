@@ -67,3 +67,10 @@ export function hoyLocal(): string {
   const dia = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${mes}-${dia}`;
 }
+
+/** Número de semana ISO-8601 de `iso` (la semana 1 es la que contiene el primer jueves del año). */
+export function numeroSemanaIso(iso: string): number {
+  const jueves = parseIso(lunesDe(iso)) + 3 * DIA_MS;
+  const anio = new Date(jueves).getUTCFullYear();
+  return 1 + Math.floor((jueves - Date.UTC(anio, 0, 1)) / (7 * DIA_MS));
+}

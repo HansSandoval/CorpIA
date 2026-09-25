@@ -1,6 +1,9 @@
 import { Global, Injectable, Logger, Module } from "@nestjs/common";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import type { Attachment } from "nodemailer/lib/mailer";
 
 /**
  * Envío de correos por SMTP (sirve Gmail con contraseña de aplicación,
@@ -31,14 +34,32 @@ export class CorreoService {
     if (!host) this.log.warn("SMTP_HOST no configurado: los correos se escriben en el log en vez de enviarse.");
   }
 
+  get smtpConfigurado(): boolean {
+    return this.transporter !== null;
+  }
+
+  /** Logo PNG (`backend/assets`) para incrustar en el HTML con `cid:`; null si no está. */
+  logoAdjunto(cid: string): Attachment | null {
+    // dist/<modulo>/ en ejecución, src/<modulo>/ en los tests: assets queda a 2 niveles.
+    const ruta = join(__dirname, "..", "..", "assets", "logo-corpora.png");
+    return existsSync(ruta) ? { filename: "logo-corpora.png", content: readFileSync(ruta), cid } : null;
+  }
+
   get appUrl(): string {
     return (process.env.APP_URL ?? process.env.CORS_ORIGIN?.split(",")[0] ?? "http://localhost:5173").replace(/\/$/, "");
   }
 
   /** Nunca lanza: un correo que no sale no debe romper el flujo que lo pidió (se loguea). */
-  async enviar(para: string, asunto: string, texto: string, html: string): Promise<boolean> {
+  async enviar(
+    para: string | string[],
+    asunto: string,
+    texto: string,
+    html: string,
+    adjuntos: Attachment[] = [],
+  ): Promise<boolean> {
+    const lista = Array.isArray(para) ? para.join(", ") : para;
     if (!this.transporter) {
-      this.log.log(`[correo no enviado — sin SMTP] Para: ${para} | ${asunto}\n${texto}`);
+      this.log.log(`[correo no enviado — sin SMTP] Para: ${lista} | ${asunto}\n${texto}`);
       return false;
     }
     try {
@@ -48,10 +69,11 @@ export class CorreoService {
         subject: asunto,
         text: texto,
         html,
+        attachments: adjuntos,
       });
       return true;
     } catch (err) {
-      this.log.error(`No se pudo enviar correo a ${para}: ${(err as Error).message}`);
+      this.log.error(`No se pudo enviar correo a ${lista}: ${(err as Error).message}`);
       return false;
     }
   }
@@ -94,11 +116,11 @@ function esc(s: string): string {
 }
 
 function plantilla(saludo: string, cuerpo: string, url: string, boton: string): string {
-  return `<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;color:#132A21">
-  <div style="border-bottom:2px solid #4C7A3D;padding:12px 0;font-weight:bold;font-size:18px">CorpIA</div>
+  return `<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;color:#15213F">
+  <div style="border-bottom:3px solid #2E7A47;padding:12px 0;font-weight:bold;font-size:18px;color:#22397A">CorpIA · Córpora Agrícola</div>
   <p>${saludo}</p>${cuerpo}
-  <p><a href="${esc(url)}" style="display:inline-block;background:#4C7A3D;color:#fff;padding:10px 18px;border-radius:4px;text-decoration:none">${boton}</a></p>
-  <p style="color:#6B7A70;font-size:12px">Si el botón no funciona, copia este enlace: ${esc(url)}</p>
+  <p><a href="${esc(url)}" style="display:inline-block;background:#22397A;color:#fff;padding:10px 18px;border-radius:4px;text-decoration:none">${boton}</a></p>
+  <p style="color:#66728A;font-size:12px">Si el botón no funciona, copia este enlace: ${esc(url)}</p>
 </div>`;
 }
 

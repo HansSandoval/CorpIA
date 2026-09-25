@@ -63,6 +63,8 @@ export function toneComparacion(estado: string): { color: string; soft: string }
       return { color: T.soil, soft: T.soilSoft };
     case "sobre":
       return { color: T.water, soft: T.waterSoft };
+    case "pendiente":
+      return { color: T.navy, soft: T.navySoft };
     default: // sin_plan
       return { color: T.faint, soft: T.lineSoft };
   }

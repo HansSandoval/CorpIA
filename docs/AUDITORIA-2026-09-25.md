@@ -122,3 +122,33 @@ Conclusión: con ~6 M de filas y 20 campos el uso real sigue dentro de la meta (
 - [ ] SMTP configurado (`SMTP_*`, `APP_URL`) para recuperación y bienvenida.
 - [ ] Respaldo diario de Postgres.
 - [x] Prueba de carga (sección 4).
+- [ ] `RIEGO_SIMULADO` apagado en producción (es el valor por defecto con `NODE_ENV=production`).
+- [ ] Actualizar dependencias con avisos de seguridad que requieren versión mayor (sección 7).
+
+## 7. Pruebas de seguridad adicionales (25-09-2026)
+
+Suite `backend/test/seguridad.spec.ts` (42 pruebas) + sondeo al servidor en marcha:
+
+| Ataque | Resultado |
+|---|---|
+| Rutas de datos sin sesión (13 rutas, incluidas las nuevas del resumen y tendencia) | 401 |
+| Token firmado con otra clave / algoritmo `none` / vencido / versión revocada | 401 |
+| Token en la URL (`?token=`, `?access_token=`) | no se acepta (401) |
+| CSRF: envío de resumen o formulario de otro sitio sin el header de la app | 403 |
+| Inyección SQL / rutas relativas en el campo | 404 sin detalles internos |
+| Parámetros inválidos (`lunes`, `semanas`) y rangos enormes | 400 |
+| Inyección de cabeceras en destinatarios (`\r\nBcc:`), listas y formatos raros | 400 |
+| Campos de más en el cuerpo (`cc`, `asunto`, `passwordHash`, `tokenVersion`…) | 400 |
+| Abuso del envío de correos | límite por IP (`RESUMEN_ENVIOS_10MIN`, 10 cada 10 min) → 429; cada envío queda en la bitácora |
+| No admin creando usuarios o cambiando roles | 403 |
+| Clave inicial pendiente intentando ver/enviar el resumen | 403 |
+| Cuerpo gigante | 413 (**antes 500 — corregido** en el filtro de errores) |
+| JSON mal formado | 400 con mensaje propio (**antes filtraba el mensaje interno del parser — corregido**) |
+| Cabeceras | CSP, HSTS, `nosniff`, `frame-ancestors`, sin `X-Powered-By`; CORS no refleja orígenes desconocidos |
+
+El riego simulado no puede guardarse: el tipo de `registro_riego.fuente` lo excluye en compilación.
+
+**Dependencias (`npm audit`, solo producción)** — no se corrigen solas, requieren versión mayor y pruebas propias:
+- `nodemailer` (alta): mitigado porque los destinatarios se validan como correo simple (sin nombres ni comillas) y no se usa `envelope`. Recomendado subir a la versión actual.
+- `@nestjs/*` 10 → 12 (alta/moderada, vía `body-parser`, `multer`): no se usan subidas de archivos; límite de cuerpo activo. Planificar la actualización de Nest.
+- `xlsx` en el frontend (alta, sin arreglo en npm): solo se usa para leer/exportar planillas propias; no abrir archivos de terceros con él. Evaluar reemplazo por `exceljs` (ya instalado).

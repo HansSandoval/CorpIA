@@ -43,3 +43,24 @@ export class MesNumQueryDto {
   @Type(() => Number)
   mes?: number;
 }
+
+/** `?semanas=&lunes=` de la tendencia de cumplimiento (1-13 semanas). */
+export class TendenciaQueryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(13)
+  @Type(() => Number)
+  semanas?: number;
+
+  @IsOptional()
+  @IsIsoDate()
+  lunes?: string;
+}
+
+/** `?lunes=` opcional (semana del resumen ejecutivo). */
+export class LunesOpcionalQueryDto {
+  @IsOptional()
+  @IsIsoDate()
+  lunes?: string;
+}

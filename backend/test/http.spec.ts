@@ -160,4 +160,45 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
         .expect(404);
     });
   });
+
+  describe("Resumen ejecutivo y tendencia", () => {
+    it("GET resumen/ejecutivo arma las secciones riego y clima", async () => {
+      const res = await api().get(`/campos/${CAMPO}/resumen/ejecutivo?lunes=2026-05-04`).expect(200);
+      expect(res.body.periodo).toMatchObject({ lunes: "2026-05-04", hasta: "2026-05-10", numero: 19 });
+      expect(res.body.secciones.map((s: { id: string }) => s.id)).toEqual(["riego", "clima"]);
+      const riego = res.body.secciones[0];
+      expect(riego.kpis.length).toBeGreaterThanOrEqual(5);
+      expect(riego.datos.indicadores).toHaveProperty("cumplimientoPct");
+    });
+
+    it("GET riego/tendencia valida el número de semanas", async () => {
+      await api().get(`/campos/${CAMPO}/riego/tendencia?semanas=40`).expect(400);
+      const res = await api().get(`/campos/${CAMPO}/riego/tendencia?semanas=4&lunes=2026-05-04`).expect(200);
+      expect(res.body.map((s: { lunes: string }) => s.lunes)).toEqual(["2026-04-13", "2026-04-20", "2026-04-27", "2026-05-04"]);
+    });
+
+    it("GET riego/comparacion trae indicadores", async () => {
+      const res = await api().get(`/campos/${CAMPO}/riego/comparacion?desde=2026-05-04&hasta=2026-05-10`).expect(200);
+      expect(res.body.indicadores).toHaveProperty("porSector");
+      expect(typeof res.body.simulado).toBe("boolean");
+    });
+
+    it("POST enviar: 400 con correos inválidos o demasiados destinatarios", async () => {
+      const url = `/campos/${CAMPO}/resumen/ejecutivo/enviar`;
+      await api().post(url).send({ destinatarios: [] }).expect(400);
+      await api().post(url).send({ destinatarios: ["no-es-correo"] }).expect(400);
+      await api()
+        .post(url)
+        .send({ destinatarios: Array.from({ length: 11 }, (_, i) => `p${i}@test.cl`) })
+        .expect(400);
+    });
+
+    it("POST enviar: 200; sin SMTP informa que no se envió", async () => {
+      const res = await api()
+        .post(`/campos/${CAMPO}/resumen/ejecutivo/enviar`)
+        .send({ destinatarios: ["Gerencia@Test.cl", "gerencia@test.cl"] })
+        .expect(200);
+      expect(res.body).toEqual({ enviados: 0, smtpConfigurado: false });
+    });
+  });
 });
