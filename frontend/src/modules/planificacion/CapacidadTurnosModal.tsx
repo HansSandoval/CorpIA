@@ -46,7 +46,7 @@ export function CapacidadTurnosModal({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(19,42,33,0.35)",
+        background: "rgba(21,33,63,0.35)",
         display: "grid",
         placeItems: "center",
         zIndex: 50,
@@ -62,7 +62,7 @@ export function CapacidadTurnosModal({
           width: "min(1100px, 100%)",
           maxHeight: "90vh",
           overflow: "auto",
-          boxShadow: "0 20px 50px rgba(19,42,33,0.25)",
+          boxShadow: "0 20px 50px rgba(21,33,63,0.25)",
         }}
       >
         <header

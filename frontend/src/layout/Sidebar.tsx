@@ -5,6 +5,7 @@ import { useCampo } from "@/context/CampoProvider";
 import { useAuth } from "@/context/AuthProvider";
 import { ROL_ETIQUETA } from "@/api";
 import { CambiarPasswordModal } from "@/modules/auth/PantallasAuth";
+import { LOGO_SRC_SVG } from "@/lib/logo";
 
 export type ModuloId = "resumen" | "planificacion" | "riego" | "clima" | "usuarios";
 
@@ -39,20 +40,13 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
         gap: 3,
       }}
     >
-      <div style={{ padding: "4px 10px 16px", display: "flex", alignItems: "center", gap: 8 }}>
-        <div
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 3,
-            background: T.crop,
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
-          <span style={{ fontFamily: FONT_DISPLAY, fontSize: 12, fontWeight: 700, color: "#fff" }}>C</span>
+      <div style={{ padding: "2px 10px 18px" }}>
+        <img src={LOGO_SRC_SVG} alt="Córpora Agrícola" width={152} height={58} style={{ display: "block", width: 152, height: "auto" }} />
+        <div style={{ display: "flex", alignItems: "center", gap: 7, marginTop: 12 }}>
+          <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: 13.5, color: T.navy, letterSpacing: -0.1 }}>CorpIA</span>
+          <span style={{ width: 1, height: 11, background: T.line }} />
+          <span style={{ fontFamily: FONT_MONO, fontSize: 9.5, letterSpacing: 0.5, color: T.muted }}>RIEGO</span>
         </div>
-        <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, color: T.ink }}>CorpIA</span>
       </div>
 
       <div style={{ padding: "0 10px 14px" }}>
@@ -91,34 +85,59 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
           <button
             key={n.id}
             onClick={() => onNavegar(n.id)}
+            className="nav-item"
+            aria-current={active ? "page" : undefined}
             style={{
               display: "flex",
               alignItems: "center",
               gap: 9,
               border: "none",
               cursor: "pointer",
-              background: active ? T.cropSoft : "transparent",
-              color: active ? T.crop : T.inkSoft,
+              background: active ? T.navySoft : "transparent",
+              color: active ? T.navy : T.inkSoft,
+              boxShadow: active ? `inset 3px 0 0 ${T.brandGreen}` : "none",
               padding: "9px 11px",
-              borderRadius: 3,
+              borderRadius: 4,
               fontFamily: FONT_SANS,
               fontSize: 13,
               fontWeight: active ? 600 : 450,
               textAlign: "left",
             }}
           >
-            <Icon size={15} />
+            <Icon size={15} color={active ? T.brandGreen : undefined} />
             {n.label}
           </button>
         );
       })}
 
       <div style={{ marginTop: "auto", borderTop: `1px solid ${T.lineSoft}`, padding: "12px 10px 0" }}>
-        <div style={{ fontFamily: FONT_SANS, fontSize: 12.5, fontWeight: 600, color: T.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={usuario?.email}>
-          {usuario?.nombre}
-        </div>
-        <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted, marginTop: 2 }}>
-          {usuario ? ROL_ETIQUETA[usuario.rol].toUpperCase() : ""}
+        <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+          <div
+            aria-hidden
+            style={{
+              width: 28,
+              height: 28,
+              flexShrink: 0,
+              borderRadius: "50%",
+              background: T.navy,
+              color: "#fff",
+              display: "grid",
+              placeItems: "center",
+              fontFamily: FONT_DISPLAY,
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            {iniciales(usuario?.nombre)}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontFamily: FONT_SANS, fontSize: 12.5, fontWeight: 600, color: T.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={usuario?.email}>
+              {usuario?.nombre}
+            </div>
+            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted, marginTop: 1 }}>
+              {usuario ? ROL_ETIQUETA[usuario.rol].toUpperCase() : ""}
+            </div>
+          </div>
         </div>
         <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
           <button onClick={() => setCambiarClave(true)} style={botonCuenta} title="Cambiar contraseña">
@@ -132,6 +151,11 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
       {cambiarClave && <CambiarPasswordModal onCerrar={() => setCambiarClave(false)} />}
     </aside>
   );
+}
+
+function iniciales(nombre?: string): string {
+  const partes = (nombre ?? "").trim().split(/\s+/).filter(Boolean);
+  return ((partes[0]?.[0] ?? "") + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase() || "·";
 }
 
 const botonCuenta: React.CSSProperties = {

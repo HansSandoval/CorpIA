@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, toneReposicion } from "./tokens";
+import { FONT_DISPLAY, FONT_MONO, FONT_SANS, SOMBRA, T, toneReposicion } from "./tokens";
 
 /* ---------------------------------------------------------------- Section */
 
@@ -19,7 +19,8 @@ export function Section({
       style={{
         background: T.surface,
         border: `1px solid ${T.line}`,
-        borderRadius: 4,
+        borderRadius: 6,
+        boxShadow: SOMBRA,
       }}
     >
       {(title || right) && (
@@ -40,8 +41,8 @@ export function Section({
                 margin: 0,
                 fontFamily: FONT_DISPLAY,
                 fontSize: 13,
-                fontWeight: 600,
-                letterSpacing: 0.2,
+                fontWeight: 700,
+                letterSpacing: 0,
                 color: T.ink,
               }}
             >
@@ -71,7 +72,8 @@ export function StatStrip({ children }: { children: ReactNode }) {
         alignItems: "stretch",
         background: T.surface,
         border: `1px solid ${T.line}`,
-        borderRadius: 4,
+        borderRadius: 6,
+        boxShadow: SOMBRA,
         overflow: "hidden",
       }}
     >
@@ -275,6 +277,7 @@ export function GhostButton({
     <button
       onClick={onClick}
       disabled={disabled}
+      className="btn-ghost"
       style={{
         fontFamily: FONT_MONO,
         fontSize: 11,

@@ -1,36 +1,48 @@
 /**
- * Paleta y tipografías. Base agrícola del mockup, ejecutada con más precisión:
- * los números mandan (mono tabular), las etiquetas son mínimas.
+ * Paleta y tipografías de marca Córpora Agrícola: azul marino del logo como
+ * color institucional, verde del logo como color de cultivo/ok. Los números
+ * mandan (mono tabular), las etiquetas son mínimas.
  */
 export const T = {
-  bg: "#EEF1EA",
-  bgDeep: "#E4E9DE",
+  bg: "#EEF1F6",
+  bgDeep: "#E2E7F0",
   surface: "#FFFFFF",
-  ink: "#132A21",
-  inkSoft: "#3C4A41",
-  muted: "#6B7A70",
-  faint: "#9BA79E",
-  line: "#D7DED0",
-  lineSoft: "#E6EBE0",
+  ink: "#15213F",
+  inkSoft: "#3B4763",
+  muted: "#66728A",
+  faint: "#9CA5B7",
+  line: "#D6DDE8",
+  lineSoft: "#E7ECF3",
 
-  water: "#1C6E8C",
-  waterSoft: "#DCEBF0",
-  crop: "#4C7A3D",
-  cropSoft: "#E3EEDD",
-  soil: "#9C6B30",
-  soilSoft: "#F0E7D7",
+  /** Marca (logo). */
+  navy: "#22397A",
+  navyDeep: "#172A5E",
+  navySoft: "#E6EBF6",
+  brandGreen: "#2E7A47",
+
+  water: "#1D6FA5",
+  waterSoft: "#DDEAF4",
+  crop: "#2E7A47",
+  cropSoft: "#E0EFE5",
+  soil: "#A06A22",
+  soilSoft: "#F3E8D6",
   alert: "#BB3E1E",
   alertSoft: "#F6E1D9",
 } as const;
 
 export type Tone = "ink" | "water" | "crop" | "soil" | "alert" | "muted";
 
-export const FONT_DISPLAY = "'Space Grotesk', 'Space Grotesk Fallback', sans-serif";
-export const FONT_SANS = "'Inter', 'Inter Fallback', system-ui, sans-serif";
+/** Sombra de superficies (tarjetas, secciones). */
+export const SOMBRA = "0 1px 2px rgba(21,33,63,0.05), 0 1px 1px rgba(21,33,63,0.03)";
+/** Velo de fondo de los modales. */
+export const VELO = "rgba(21,33,63,0.42)";
+
+export const FONT_DISPLAY = "'Montserrat', 'Montserrat Fallback', sans-serif";
+export const FONT_SANS = "'IBM Plex Sans', system-ui, sans-serif";
 export const FONT_MONO = "'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace";
 
 export const FONT_IMPORT_URL =
-  "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;450;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap";
+  "https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap";
 
 /** Color de estado según % de reposición (100 = meta). */
 export function toneReposicion(pct: number): { color: string; soft: string } {

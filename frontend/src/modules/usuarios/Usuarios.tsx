@@ -294,7 +294,7 @@ function FormUsuario({
   return (
     <div
       onClick={onCerrar}
-      style={{ position: "fixed", inset: 0, background: "rgba(19,42,33,0.35)", display: "grid", placeItems: "center", zIndex: 50, padding: 16 }}
+      style={{ position: "fixed", inset: 0, background: "rgba(21,33,63,0.35)", display: "grid", placeItems: "center", zIndex: 50, padding: 16 }}
     >
       <form
         onSubmit={onSubmit}

@@ -969,7 +969,7 @@ function MenuSemana({
           background: T.surface,
           border: `1px solid ${T.line}`,
           borderRadius: 5,
-          boxShadow: "0 12px 30px rgba(19,42,33,0.18)",
+          boxShadow: "0 12px 30px rgba(21,33,63,0.18)",
           padding: "4px 0",
         }}
       >
@@ -1435,7 +1435,7 @@ function AutoPopover({
           background: T.surface,
           border: `1px solid ${T.line}`,
           borderRadius: 5,
-          boxShadow: "0 12px 34px rgba(19,42,33,0.18)",
+          boxShadow: "0 12px 34px rgba(21,33,63,0.18)",
           padding: 12,
         }}
       >
@@ -2005,7 +2005,7 @@ const inputFecha: React.CSSProperties = {
 const overlay: React.CSSProperties = {
   position: "fixed",
   inset: 0,
-  background: "rgba(19,42,33,0.35)",
+  background: "rgba(21,33,63,0.35)",
   display: "grid",
   placeItems: "center",
   zIndex: 40,
@@ -2015,7 +2015,7 @@ const popoverCard: React.CSSProperties = {
   background: T.surface,
   border: `1px solid ${T.line}`,
   borderRadius: 6,
-  boxShadow: "0 20px 50px rgba(19,42,33,0.25)",
+  boxShadow: "0 20px 50px rgba(21,33,63,0.25)",
   overflow: "hidden",
 };
 const popoverHead: React.CSSProperties = {

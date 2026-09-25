@@ -8,38 +8,68 @@ import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { useAuth } from "@/context/AuthProvider";
 import { authApi, problemasPassword } from "@/api/auth";
 import { ApiError } from "@/api/client";
+import { LOGO_SRC_SVG } from "@/lib/logo";
 
 /* ------------------------------------------------------------ piezas comunes */
+
+/** Surcos de riego vistos desde arriba: curvas paralelas muy tenues sobre el azul de marca. */
+const SURCOS = Array.from({ length: 22 }, (_, i) => {
+  const y = -60 + i * 46;
+  return `M-40 ${y} C 360 ${y - 120}, 760 ${y + 150}, 1240 ${y + 10} S 1800 ${y - 60}, 2000 ${y + 30}`;
+});
 
 function Marco({ titulo, sub, children }: { titulo: string; sub?: string; children: ReactNode }) {
   return (
     <div
       style={{
+        position: "relative",
         minHeight: "100vh",
         boxSizing: "border-box",
-        background: T.bg,
+        background: `radial-gradient(1200px 700px at 85% -10%, rgba(62,154,90,0.22), transparent 60%), linear-gradient(160deg, ${T.navy} 0%, ${T.navyDeep} 70%)`,
         display: "grid",
         placeItems: "center",
         padding: 24,
         fontFamily: FONT_SANS,
+        overflow: "hidden",
       }}
     >
-      <div style={{ width: "100%", maxWidth: 380 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 22 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 4, background: T.crop, display: "grid", placeItems: "center" }}>
-            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: "#fff" }}>C</span>
-          </div>
-          <div>
-            <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 18, color: T.ink, lineHeight: 1 }}>CorpIA</div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted, letterSpacing: 0.4, marginTop: 3 }}>
-              PLANIFICACIÓN DE RIEGO · CORPORA GLOBAL
+      <svg
+        aria-hidden
+        viewBox="0 0 1600 900"
+        preserveAspectRatio="xMidYMid slice"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
+      >
+        {SURCOS.map((d, i) => (
+          <path key={i} d={d} fill="none" stroke="#fff" strokeOpacity={i % 5 === 0 ? 0.09 : 0.045} strokeWidth={i % 5 === 0 ? 1.4 : 1} />
+        ))}
+      </svg>
+
+      <div className="auth-tarjeta" style={{ position: "relative", width: "100%", maxWidth: 400 }}>
+        <div
+          style={{
+            background: T.surface,
+            borderRadius: 10,
+            boxShadow: "0 24px 60px -18px rgba(8,16,40,0.55), 0 2px 6px rgba(8,16,40,0.18)",
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ padding: "30px 30px 20px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "center" }}>
+            <img src={LOGO_SRC_SVG} alt="Córpora Agrícola" width={210} height={81} style={{ display: "block", width: 210, height: "auto", margin: "0 auto" }} />
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 16 }}>
+              <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: 14, color: T.navy }}>CorpIA</span>
+              <span style={{ width: 1, height: 11, background: T.line }} />
+              <span style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: T.muted, letterSpacing: 0.6 }}>PLANIFICACIÓN DE RIEGO</span>
             </div>
           </div>
+          <div style={{ padding: "24px 30px 26px" }}>
+            <h1 style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 700, color: T.ink, letterSpacing: -0.2 }}>{titulo}</h1>
+            {sub && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: T.muted, lineHeight: 1.5 }}>{sub}</p>}
+            <div style={{ marginTop: 20 }}>{children}</div>
+          </div>
+          <div style={{ height: 4, background: `linear-gradient(90deg, ${T.navy} 0 62%, ${T.brandGreen} 62% 100%)` }} />
         </div>
-        <div style={{ background: T.surface, border: `1px solid ${T.line}`, borderRadius: 4, padding: "24px 24px 22px" }}>
-          <h1 style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 18, fontWeight: 600, color: T.ink }}>{titulo}</h1>
-          {sub && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: T.muted, lineHeight: 1.5 }}>{sub}</p>}
-          <div style={{ marginTop: 18 }}>{children}</div>
+        <div style={{ marginTop: 18, textAlign: "center", fontFamily: FONT_MONO, fontSize: 10, letterSpacing: 0.6, color: "rgba(255,255,255,0.55)" }}>
+          CÓRPORA AGRÍCOLA · CORPORA GLOBAL
         </div>
       </div>
     </div>
@@ -54,9 +84,10 @@ const inputStyle: React.CSSProperties = {
   color: T.ink,
   background: T.surface,
   border: `1px solid ${T.line}`,
-  borderRadius: 3,
-  padding: "9px 11px",
+  borderRadius: 5,
+  padding: "10px 12px",
   outline: "none",
+  transition: "border-color 120ms ease, box-shadow 120ms ease",
 };
 
 export function Campo({
@@ -77,7 +108,7 @@ export function Campo({
 }
 
 export function Entrada(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} style={{ ...inputStyle, ...props.style }} />;
+  return <input {...props} className={["auth-input", props.className].filter(Boolean).join(" ")} style={{ ...inputStyle, ...props.style }} />;
 }
 
 function EntradaClave(props: React.InputHTMLAttributes<HTMLInputElement>) {
@@ -103,16 +134,18 @@ export function BotonPrimario({ children, disabled, type = "submit", onClick }: 
       type={type}
       disabled={disabled}
       onClick={onClick}
+      className="btn-primario"
       style={{
         width: "100%",
         fontFamily: FONT_SANS,
         fontSize: 14,
         fontWeight: 600,
+        letterSpacing: 0.1,
         color: "#fff",
-        background: disabled ? T.faint : T.crop,
+        background: disabled ? T.faint : T.navy,
         border: "none",
-        borderRadius: 3,
-        padding: "10px 14px",
+        borderRadius: 5,
+        padding: "11px 14px",
         cursor: disabled ? "default" : "pointer",
       }}
     >
@@ -126,7 +159,7 @@ function Enlace({ children, onClick }: { children: ReactNode; onClick: () => voi
     <button
       type="button"
       onClick={onClick}
-      style={{ border: "none", background: "none", padding: 0, cursor: "pointer", color: T.water, fontSize: 12.5, fontFamily: FONT_SANS }}
+      style={{ border: "none", background: "none", padding: 0, cursor: "pointer", color: T.navy, fontWeight: 500, fontSize: 12.5, fontFamily: FONT_SANS }}
     >
       {children}
     </button>
@@ -352,7 +385,7 @@ export function CambiarPasswordModal({ onCerrar }: { onCerrar: () => void }) {
   return (
     <div
       onClick={onCerrar}
-      style={{ position: "fixed", inset: 0, background: "rgba(19,42,33,0.35)", display: "grid", placeItems: "center", zIndex: 50, padding: 16 }}
+      style={{ position: "fixed", inset: 0, background: "rgba(21,33,63,0.35)", display: "grid", placeItems: "center", zIndex: 50, padding: 16 }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
