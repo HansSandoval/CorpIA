@@ -24,6 +24,12 @@ export class RiegoController {
     return this.riego.riegoLargo(campoId);
   }
 
+  /** Plan vs. real — sin `desde`/`hasta`, la semana en curso. Ver `RiegoService.compararConPlan`. */
+  @Get("comparacion")
+  comparacion(@Param("campoId") campoId: string, @Query() query: RangoFechasQueryDto) {
+    return this.riego.compararConPlan(campoId, query.desde, query.hasta);
+  }
+
   @Put("largo")
   guardarLargo(@Param("campoId") campoId: string, @Body() body: RiegoLargoInputDto) {
     // Patch parcial: solo se reenvían las claves que realmente vinieron en el

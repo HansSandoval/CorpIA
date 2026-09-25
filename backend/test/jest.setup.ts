@@ -10,5 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "corpia-test-data-"));
-process.env.AUTH_ENFORCE ??= "false";
 process.env.JWT_SECRET ??= "solo-para-tests-no-usar-en-produccion";
+process.env.LOGIN_LIMITE_POR_MINUTO = "10000";
+process.env.RECUPERACION_LIMITE_15MIN = "10000";

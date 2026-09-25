@@ -39,3 +39,19 @@ export function toneReposicion(pct: number): { color: string; soft: string } {
   if (pct > 118) return { color: T.water, soft: T.waterSoft };
   return { color: T.crop, soft: T.cropSoft };
 }
+
+/** Color de estado de la comparación plan vs. riego real — ver `EstadoCumplimiento`. */
+export function toneComparacion(estado: string): { color: string; soft: string } {
+  switch (estado) {
+    case "ok":
+      return { color: T.crop, soft: T.cropSoft };
+    case "no_regado":
+      return { color: T.alert, soft: T.alertSoft };
+    case "bajo":
+      return { color: T.soil, soft: T.soilSoft };
+    case "sobre":
+      return { color: T.water, soft: T.waterSoft };
+    default: // sin_plan
+      return { color: T.faint, soft: T.lineSoft };
+  }
+}

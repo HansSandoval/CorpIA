@@ -1,8 +1,12 @@
-import { CalendarRange, CloudSun, Gauge, LayoutGrid, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LogOut, Users, type LucideIcon } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { useCampo } from "@/context/CampoProvider";
+import { useAuth } from "@/context/AuthProvider";
+import { ROL_ETIQUETA } from "@/api";
+import { CambiarPasswordModal } from "@/modules/auth/PantallasAuth";
 
-export type ModuloId = "resumen" | "planificacion" | "riego" | "clima";
+export type ModuloId = "resumen" | "planificacion" | "riego" | "clima" | "usuarios";
 
 export const NAV: { id: ModuloId; label: string; icon: LucideIcon }[] = [
   { id: "resumen", label: "Resumen", icon: LayoutGrid },
@@ -13,6 +17,9 @@ export const NAV: { id: ModuloId; label: string; icon: LucideIcon }[] = [
 
 export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (id: ModuloId) => void }) {
   const { campos, campoId, setCampoId } = useCampo();
+  const { usuario, salir } = useAuth();
+  const [cambiarClave, setCambiarClave] = useState(false);
+  const nav = usuario?.rol === "admin" ? [...NAV, { id: "usuarios" as const, label: "Usuarios", icon: Users }] : NAV;
 
   return (
     <aside
@@ -21,7 +28,11 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
         flexShrink: 0,
         background: T.surface,
         borderRight: `1px solid ${T.line}`,
-        minHeight: "100vh",
+        height: "100vh",
+        position: "sticky",
+        top: 0,
+        overflowY: "auto",
+        boxSizing: "border-box",
         padding: "18px 10px",
         display: "flex",
         flexDirection: "column",
@@ -73,7 +84,7 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
 
       <div style={{ height: 1, background: T.lineSoft, margin: "0 10px 6px" }} />
 
-      {NAV.map((n) => {
+      {nav.map((n) => {
         const Icon = n.icon;
         const active = activo === n.id;
         return (
@@ -101,6 +112,40 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
           </button>
         );
       })}
+
+      <div style={{ marginTop: "auto", borderTop: `1px solid ${T.lineSoft}`, padding: "12px 10px 0" }}>
+        <div style={{ fontFamily: FONT_SANS, fontSize: 12.5, fontWeight: 600, color: T.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={usuario?.email}>
+          {usuario?.nombre}
+        </div>
+        <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted, marginTop: 2 }}>
+          {usuario ? ROL_ETIQUETA[usuario.rol].toUpperCase() : ""}
+        </div>
+        <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
+          <button onClick={() => setCambiarClave(true)} style={botonCuenta} title="Cambiar contraseña">
+            <KeyRound size={13} /> clave
+          </button>
+          <button onClick={() => void salir()} style={botonCuenta} title="Cerrar sesión">
+            <LogOut size={13} /> salir
+          </button>
+        </div>
+      </div>
+      {cambiarClave && <CambiarPasswordModal onCerrar={() => setCambiarClave(false)} />}
     </aside>
   );
 }
+
+const botonCuenta: React.CSSProperties = {
+  flex: 1,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 5,
+  fontFamily: FONT_MONO,
+  fontSize: 10.5,
+  color: T.inkSoft,
+  background: T.surface,
+  border: `1px solid ${T.line}`,
+  borderRadius: 3,
+  padding: "5px 6px",
+  cursor: "pointer",
+};

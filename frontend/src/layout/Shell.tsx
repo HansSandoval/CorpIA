@@ -14,7 +14,7 @@ export function Shell({
   /** "completo" = sin tope de ancho, para vistas de grilla densa. */
   ancho?: "normal" | "completo";
 }) {
-  const { campo, bloques } = useCampo();
+  const { campo, bloques, soloLectura } = useCampo();
   const superficie = bloques.reduce((a, b) => a + (b.superficieHa ?? 0), 0);
 
   return (
@@ -51,6 +51,7 @@ export function Shell({
           </h1>
           <div style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.muted, marginTop: 4 }}>
             {campo?.nombre ?? "—"} · {superficie.toFixed(1)} ha · {bloques.length} bloques
+            {soloLectura && <span style={{ color: T.soil }}> · solo lectura</span>}
           </div>
         </div>
         {right}

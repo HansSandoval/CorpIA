@@ -10,13 +10,16 @@
  * bloques (con plantilla por orientación), ETo histórico por año + config de
  * promedio, ayuda contextual, clima diario, registro de riego y caudalímetro.
  *
- * Idempotente y seguro de re-correr: el `campo` se hace `upsert` (no falla
- * si ya existe) y solo se reimportan las tablas de REFERENCIA — nunca
- * `plan_semana`/`plan_bloque_dia` (planificación real del usuario),
- * `programa_diario*` ni `usuarios_campos` (cuentas). Reimportar el Excel no
- * debe borrar trabajo real ni accesos.
+ * Idempotente y NO destructivo (corre en cada arranque de Docker): todo es
+ * `upsert`/`skipDuplicates`, jamás `deleteMany`. Borrar `bloques` arrastraría
+ * por cascada `plan_bloque_dia`, `programa_diario_bloque` y
+ * `riego_largo_override`, y borrar `registro_riego`/`eto_historico_anual`/
+ * `ayuda_contextual` pisaría lo que cargó el usuario o ICC PRO. Por eso solo se
+ * agrega lo que falta y los campos que vienen del Excel en bloques/plantillas
+ * se actualizan; lo ya existente en el resto de las tablas no se toca.
  */
 import { PrismaClient } from "@prisma/client";
+import * as bcrypt from "bcrypt";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -68,43 +71,26 @@ async function main() {
     update: { nombre: data.meta.fundo },
   });
 
-  // Solo se borran/reimportan las tablas de REFERENCIA (lo que sale del
-  // Excel), y siempre acotado a `campoId` — nunca `campo.deleteMany()`, que
-  // arrastraría en cascada `plan_semana`/`programa_diario`/`usuarios_campos`
-  // también (protegidos o no).
-  await prisma.$transaction([
-    prisma.registroRiego.deleteMany({ where: { bloque: { campoId: campo.id } } }),
-    prisma.riegoEvento.deleteMany({ where: { bloque: { campoId: campo.id } } }),
-    prisma.caudalimetroMensual.deleteMany({ where: { bloque: { campoId: campo.id } } }),
-    prisma.climaDiario.deleteMany({ where: { campoId: campo.id } }),
-    prisma.etoHistoricoAnual.deleteMany({ where: { campoId: campo.id } }),
-    prisma.etoPlanConfig.deleteMany({ where: { campoId: campo.id } }),
-    prisma.ayudaContextual.deleteMany({ where: { campoId: campo.id } }),
-    prisma.bloque.deleteMany({ where: { campoId: campo.id } }),
-    prisma.plantillaRiegoMes.deleteMany({ where: { plantilla: { campoId: campo.id } } }),
-    prisma.plantillaRiego.deleteMany({ where: { campoId: campo.id } }),
-  ]);
-
-  // Plantillas + meses
+  // Plantillas + meses: se buscan por (campo, nombre) y se actualizan; NO se
+  // borran (los bloques las referencian).
   const plantillaIdPorClave: Record<string, string> = {};
   for (const [clave, p] of Object.entries(data.plantillas)) {
-    const pl = await prisma.plantillaRiego.create({
-      data: {
-        campoId: campo.id,
-        nombre: p.nombre || clave,
-        meses: {
-          create: p.meses
-            .filter((m) => mesNum(m.mes))
-            .map((m) => ({
-              mes: mesNum(m.mes),
-              estadoFenologico: m.estado_fenologico,
-              pctReposicion: m.pct_reposicion ?? 0,
-              mmRiegoBase: m.mm_riego_ha ?? 5.34,
-              observaciones: m.observaciones || null,
-            })),
-        },
-      },
-    });
+    const nombre = p.nombre || clave;
+    const existente = await prisma.plantillaRiego.findFirst({ where: { campoId: campo.id, nombre } });
+    const pl = existente ?? (await prisma.plantillaRiego.create({ data: { campoId: campo.id, nombre } }));
+    for (const m of p.meses.filter((m) => mesNum(m.mes))) {
+      const valores = {
+        estadoFenologico: m.estado_fenologico,
+        pctReposicion: m.pct_reposicion ?? 0,
+        mmRiegoBase: m.mm_riego_ha ?? 5.34,
+        observaciones: m.observaciones || null,
+      };
+      await prisma.plantillaRiegoMes.upsert({
+        where: { plantillaId_mes: { plantillaId: pl.id, mes: mesNum(m.mes) } },
+        create: { plantillaId: pl.id, mes: mesNum(m.mes), ...valores },
+        update: valores,
+      });
+    }
     plantillaIdPorClave[clave] = pl.id;
   }
 
@@ -114,8 +100,11 @@ async function main() {
     for (const m of meses) {
       const mn = mesNum(m.mes);
       if (!mn) continue;
-      await prisma.ayudaContextual.create({
-        data: { campoId: campo.id, zona, mes: mn, texto: m.observaciones || "" },
+      // create-if-missing: si el usuario editó el texto, no se pisa.
+      await prisma.ayudaContextual.upsert({
+        where: { campoId_zona_mes: { campoId: campo.id, zona, mes: mn } },
+        create: { campoId: campo.id, zona, mes: mn, texto: m.observaciones || "" },
+        update: {},
       });
     }
   }
@@ -123,20 +112,27 @@ async function main() {
   // Bloques (+ caudalímetro + registro diario)
   for (const b of data.bloques) {
     const plantillaId = plantillaIdPorClave[b.orientacion === "O" ? "ORIENTE" : "PONIENTE"];
-    const bloque = await prisma.bloque.create({
-      data: {
+    // upsert: el `id` del bloque se conserva, así los planes/programas que lo
+    // referencian (FK con cascade) sobreviven a re-sembrar.
+    const datosExcel = {
+      plantillaRiegoId: plantillaId,
+      especie: b.especie,
+      variedad: b.variedad,
+      anioPlantacion: b.anio_plantacion,
+      superficieHa: b.superficie_ha,
+      precipitacionSistemaMmh: b.pp_sistema_mmh,
+      caudalLtsSeg: b.caudal_lts_seg,
+    };
+    const bloque = await prisma.bloque.upsert({
+      where: { campoId_codigo: { campoId: campo.id, codigo: b.codigo } },
+      create: {
         campoId: campo.id,
-        plantillaRiegoId: plantillaId,
         codigo: b.codigo,
-        especie: b.especie,
-        variedad: b.variedad,
-        anioPlantacion: b.anio_plantacion,
-        superficieHa: b.superficie_ha,
-        precipitacionSistemaMmh: b.pp_sistema_mmh,
-        caudalLtsSeg: b.caudal_lts_seg,
+        ...datosExcel,
         riegoLargoActivo: true,
         riegoLargoFrecuenciaDias: 15,
       },
+      update: datosExcel,
     });
 
     const MESES_AB = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -146,6 +142,7 @@ async function main() {
     if (caud.length) {
       await prisma.caudalimetroMensual.createMany({
         data: caud.map((x) => ({ bloqueId: bloque.id, anio: 2026, mes: x.mes, m3Reales: x.m3! })),
+        skipDuplicates: true,
       });
     }
 
@@ -177,16 +174,18 @@ async function main() {
       aniosPresentes.add(anio);
     }
   }
-  if (filasEto.length) await prisma.etoHistoricoAnual.createMany({ data: filasEto });
+  if (filasEto.length) await prisma.etoHistoricoAnual.createMany({ data: filasEto, skipDuplicates: true });
 
   const anioTope = new Date().getUTCFullYear() - 1;
-  await prisma.etoPlanConfig.create({
-    data: {
+  await prisma.etoPlanConfig.upsert({
+    where: { campoId: campo.id },
+    create: {
       campoId: campo.id,
       aniosPromedio: [...aniosPresentes]
         .filter((a) => a >= ETO_ANIO_DESDE && a <= anioTope)
         .sort((a, b) => a - b),
     },
+    update: {}, // si el usuario ya eligió los años del promedio, se respeta
   });
 
   // Clima diario (ETo de la estación; 0 = no registrado -> se omite)
@@ -203,6 +202,24 @@ async function main() {
       })),
     skipDuplicates: true,
   });
+
+  // Primer admin (solo si no hay ninguno y está configurado): entra con la
+  // clave inicial y la app le obliga a cambiarla. Ver también `npm run crear-admin`.
+  const emailAdmin = process.env.ADMIN_INICIAL_EMAIL?.trim().toLowerCase();
+  if (emailAdmin && (await prisma.usuario.count({ where: { rol: "admin", activo: true } })) === 0) {
+    await prisma.usuario.upsert({
+      where: { email: emailAdmin },
+      create: {
+        email: emailAdmin,
+        nombre: process.env.ADMIN_INICIAL_NOMBRE ?? "Administrador",
+        rol: "admin",
+        passwordHash: await bcrypt.hash("Corpia123", 12),
+        debeCambiarPassword: true,
+      },
+      update: { rol: "admin", activo: true },
+    });
+    console.log(`Admin inicial: ${emailAdmin} (clave Corpia123, debe cambiarla al entrar).`);
+  }
 
   const [nBloques, nMeses, nClima, nEto, nAyuda] = await Promise.all([
     prisma.bloque.count(),

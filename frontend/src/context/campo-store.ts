@@ -9,6 +9,8 @@ export interface CampoCtxValue {
   bloques: Bloque[];
   plantillas: Plantilla[];
   cargando: boolean;
+  /** El usuario no puede modificar este campo (auditor, o admin de otro campo). */
+  soloLectura: boolean;
 }
 
 /**

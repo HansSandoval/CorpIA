@@ -3,13 +3,15 @@
  * día. Vista de lectura (lo llena el sistema / el informe del controlador).
  */
 import { useMemo, useState } from "react";
-import { FONT_MONO, FONT_SANS, T } from "@/design/tokens";
-import { CodigoBloque, Section, Stack } from "@/design/primitives";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { FONT_MONO, FONT_SANS, T, toneComparacion } from "@/design/tokens";
+import { CodigoBloque, Section, Stack, Stat, StatStrip } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
 import { useCampo } from "@/context/CampoProvider";
 import { api } from "@/api";
+import type { EstadoCumplimiento } from "@/api";
 import { useAsync } from "@/lib/useAsync";
-import { NOM_MES } from "@/lib/semana";
+import { etiquetaDiaCorta, fechaLarga, isoHoy, moverSemana, NOM_MES, semanaDe, type Semana } from "@/lib/semana";
 
 const th: React.CSSProperties = {
   fontFamily: FONT_MONO,
@@ -36,11 +38,36 @@ function etiquetaMes(am: string) {
   return `${NOM_MES[m - 1]} ${y}`;
 }
 
+const navBtn: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 26,
+  height: 26,
+  border: `1px solid ${T.line}`,
+  borderRadius: 3,
+  background: T.surface,
+  color: T.inkSoft,
+  cursor: "pointer",
+};
+
+const RESUMEN_ESTADOS: { estado: EstadoCumplimiento; label: string }[] = [
+  { estado: "ok", label: "al día" },
+  { estado: "bajo", label: "bajo plan" },
+  { estado: "sobre", label: "sobre plan" },
+  { estado: "no_regado", label: "sin regar" },
+];
+
 export function RiegoAutomatizado() {
   const { campoId, bloques } = useCampo();
   const registroQ = useAsync(() => api.registroDiario(campoId), [campoId]);
   const mensualQ = useAsync(() => api.registroMensual(campoId), [campoId]);
   const [mes, setMes] = useState<string>("");
+  const [semana, setSemana] = useState<Semana>(() => semanaDe(isoHoy()));
+  const comparacionQ = useAsync(
+    () => api.comparacionRiego(campoId, semana.dias[0], semana.dias[6]),
+    [campoId, semana.lunes],
+  );
 
   const meses = useMemo(
     () => [...new Set((registroQ.data ?? []).map((r) => r.fecha.slice(0, 7)))].sort(),
@@ -75,6 +102,16 @@ export function RiegoAutomatizado() {
 
   const cargando = registroQ.loading || mensualQ.loading;
 
+  const porBloque = useMemo(
+    () => new Map((comparacionQ.data?.bloques ?? []).map((b) => [b.bloqueId, b])),
+    [comparacionQ.data],
+  );
+  const resumenEstados = useMemo(() => {
+    const cont = new Map<EstadoCumplimiento, number>();
+    for (const b of comparacionQ.data?.bloques ?? []) cont.set(b.estado, (cont.get(b.estado) ?? 0) + 1);
+    return cont;
+  }, [comparacionQ.data]);
+
   return (
     <Shell
       titulo="Riego automatizado"
@@ -106,6 +143,125 @@ export function RiegoAutomatizado() {
         <div style={{ color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
       ) : (
         <Stack>
+          <Section
+            title="Cumplimiento del plan"
+            flush
+            right={
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button style={navBtn} onClick={() => setSemana(moverSemana(semana, -1))}>
+                  <ChevronLeft size={14} />
+                </button>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontFamily: FONT_MONO, fontSize: 11, fontWeight: 600, color: T.ink }}>
+                    Semana {semana.numero}
+                  </div>
+                  <div style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: T.muted }}>
+                    {fechaLarga(semana.dias[0])} — {fechaLarga(semana.dias[6])}
+                  </div>
+                </div>
+                <button style={navBtn} onClick={() => setSemana(moverSemana(semana, 1))}>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            }
+          >
+            {comparacionQ.loading || !comparacionQ.data ? (
+              <div style={{ color: T.muted, fontFamily: FONT_SANS, padding: "4px 0" }}>Cargando…</div>
+            ) : (
+              <Stack>
+                <StatStrip>
+                  {RESUMEN_ESTADOS.map(({ estado, label }) => (
+                    <Stat
+                      key={estado}
+                      label={label}
+                      value={resumenEstados.get(estado) ?? 0}
+                      unit={`/ ${bloques.length}`}
+                      accent={(resumenEstados.get(estado) ?? 0) > 0 ? toneComparacion(estado).color : undefined}
+                    />
+                  ))}
+                </StatStrip>
+
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr>
+                        <th
+                          style={{
+                            ...th,
+                            textAlign: "left",
+                            position: "sticky",
+                            left: 0,
+                            background: T.surface,
+                          }}
+                        >
+                          Bloque
+                        </th>
+                        {semana.dias.map((d) => {
+                          const { dia, num } = etiquetaDiaCorta(d);
+                          return (
+                            <th key={d} style={{ ...th, width: 40 }}>
+                              {dia} {num}
+                            </th>
+                          );
+                        })}
+                        <th style={{ ...th, width: 70 }}>regado / plan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bloques.map((b) => {
+                        const res = porBloque.get(b.id);
+                        return (
+                          <tr key={b.id}>
+                            <td
+                              style={{
+                                ...td,
+                                textAlign: "left",
+                                position: "sticky",
+                                left: 0,
+                                background: T.surface,
+                              }}
+                            >
+                              <CodigoBloque codigo={b.codigo} size={11.5} />
+                            </td>
+                            {semana.dias.map((d, i) => {
+                              const c = res?.dias[i];
+                              const tone = c ? toneComparacion(c.estado) : toneComparacion("sin_plan");
+                              const conPlan = c && c.estado !== "sin_plan";
+                              return (
+                                <td
+                                  key={d}
+                                  title={c && conPlan ? `plan ${c.planificado}h · regado ${c.regado}h` : undefined}
+                                  style={{
+                                    ...td,
+                                    padding: "5px 3px",
+                                    textAlign: "center",
+                                    color: conPlan ? tone.color : T.lineSoft,
+                                    fontWeight: conPlan && c.estado !== "ok" ? 600 : 400,
+                                  }}
+                                >
+                                  {conPlan ? c.regado || "0" : "·"}
+                                </td>
+                              );
+                            })}
+                            <td
+                              style={{
+                                ...td,
+                                fontWeight: 600,
+                                color: res ? toneComparacion(res.estado).color : T.ink,
+                              }}
+                            >
+                              {res ? `${res.regadoTotal} / ${res.planificadoTotal}` : "·"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Stack>
+            )}
+          </Section>
+
           <Section title={`Horas regadas por día — ${etiquetaMes(mesActivo)}`} flush>
             <div style={{ overflowX: "auto" }}>
               <table style={{ borderCollapse: "collapse" }}>

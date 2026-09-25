@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "@/api";
 import { useAsync } from "@/lib/useAsync";
+import { useCampo } from "@/context/CampoProvider";
 
 export interface TurnoEditor {
   orden: number;
@@ -34,6 +35,9 @@ export function useProgramaDiario(
   onMoverEntreDias?: (codigo: string, deFecha: string, aFecha: string) => void,
 ) {
   const q = useAsync(() => api.programaDiario(campoId, fecha), [campoId, fecha]);
+  // Sin permiso de edición se puede ver el programa (incluido el automático
+  // propuesto) pero no modificarlo ni guardarlo.
+  const { soloLectura } = useCampo();
   const [turnos, setTurnos] = useState<TurnoEditor[]>(turnosVacios());
   const [nota, setNota] = useState(NOTA_PROGRAMA_DIARIO_DEFECTO);
   const [avisos, setAvisos] = useState<string[]>([]);
@@ -72,6 +76,7 @@ export function useProgramaDiario(
 
   /** Asigna `codigo` al turno `orden` (reemplaza lo que hubiera de ese sector). */
   const asignarBloque = useCallback((orden: number, codigo: string, sectorDe: (c: string) => string) => {
+    if (soloLectura) return;
     setTurnos((cur) =>
       cur.map((t) => {
         if (t.orden !== orden) return t;
@@ -80,18 +85,19 @@ export function useProgramaDiario(
         return { ...t, bloques: [...sinSector, codigo] };
       }),
     );
-  }, []);
+  }, [soloLectura]);
 
   const quitarBloque = useCallback((orden: number, codigo: string) => {
+    if (soloLectura) return;
     setTurnos((cur) =>
       cur.map((t) => (t.orden === orden ? { ...t, bloques: t.bloques.filter((c) => c !== codigo) } : t)),
     );
-  }, []);
+  }, [soloLectura]);
 
   /** Mueve un bloque de un turno a otro (drag & drop) — mismo sector siempre. */
   const moverBloque = useCallback(
     (codigo: string, deOrden: number, aOrden: number, sectorDe: (c: string) => string) => {
-      if (deOrden === aOrden) return;
+      if (deOrden === aOrden || soloLectura) return;
       setTurnos((cur) => {
         const sector = sectorDe(codigo);
         return cur.map((t) => {
@@ -104,7 +110,7 @@ export function useProgramaDiario(
         });
       });
     },
-    [],
+    [soloLectura],
   );
 
   /**
@@ -123,7 +129,7 @@ export function useProgramaDiario(
    */
   const moverAOtroDia = useCallback(
     async (codigo: string, deOrden: number, fechaDestino: string, sectorDe: (c: string) => string) => {
-      if (!fechaDestino || fechaDestino === fecha) return;
+      if (!fechaDestino || fechaDestino === fecha || soloLectura) return;
       setTurnos((cur) =>
         cur.map((t) => (t.orden === deOrden ? { ...t, bloques: t.bloques.filter((c) => c !== codigo) } : t)),
       );
@@ -150,10 +156,11 @@ export function useProgramaDiario(
         setAvisos((a) => [...a, `No se pudo mover ${codigo} a ${fechaDestino} — reintenta.`]);
       }
     },
-    [campoId, fecha],
+    [campoId, fecha, soloLectura],
   );
 
   const guardar = useCallback(async () => {
+    if (soloLectura) return;
     setGuardando(true);
     try {
       const res = await api.guardarProgramaDiario(campoId, {
@@ -169,7 +176,7 @@ export function useProgramaDiario(
     } finally {
       setGuardando(false);
     }
-  }, [campoId, fecha, turnos, nota]);
+  }, [campoId, fecha, turnos, nota, soloLectura]);
 
   const generarAuto = useCallback(
     async (bloquesPorSector: Record<string, string[]>) => {

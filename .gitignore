@@ -20,3 +20,4 @@ dist-ssr/
 
 # prisma
 backend/prisma/*.db
+backups/

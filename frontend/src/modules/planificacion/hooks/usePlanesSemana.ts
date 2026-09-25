@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api";
 import type { AnotacionCelda, Bloque, OrigenCelda, PlanSemana, PlanSemanaInput } from "@/api";
 import { useAsync } from "@/lib/useAsync";
+import { useCampo } from "@/context/CampoProvider";
 import { etiquetaDiaCorta, moverSemana, semanaDe, type Semana } from "@/lib/semana";
 import { aInput, nulos } from "../planUtils";
 
@@ -22,6 +23,9 @@ function celdaCsv(v: string): string {
 
 export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Bloque[]) {
   const clavesSemanas = semanas.map((s) => s.lunes).join(",");
+  // Sin permiso de edición (auditor, admin de otro campo) nada se modifica ni
+  // se guarda; el backend igual lo rechazaría con 403.
+  const { soloLectura } = useCampo();
 
   const [planes, setPlanes] = useState<Record<string, PlanSemana>>({});
   const planesRef = useRef(planes);
@@ -42,11 +46,11 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
     async (lunes: string) => {
       window.clearTimeout(timers.current.get(lunes));
       const p = planesRef.current[lunes];
-      if (!p) return;
+      if (!p || soloLectura) return;
       const g = await api.guardarPlan(campoId, aInput(p));
       setPlanes((cur) => (cur[lunes] ? { ...cur, [lunes]: { ...cur[lunes], guardado: g.guardado } } : cur));
     },
-    [campoId],
+    [campoId, soloLectura],
   );
 
   // ---- deshacer (Ctrl+Z) ----
@@ -55,6 +59,7 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
 
   const actualizar = useCallback(
     (lunes: string, mut: (p: PlanSemana) => PlanSemana) => {
+      if (soloLectura) return;
       setPlanes((cur) => {
         const p = cur[lunes];
         if (!p) return cur;
@@ -73,13 +78,13 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
         return { ...cur, [lunes]: next };
       });
     },
-    [campoId],
+    [campoId, soloLectura],
   );
 
   const deshacer = useCallback(
     (lunes: string) => {
       const stack = historia.current[lunes];
-      if (!stack?.length) return;
+      if (!stack?.length || soloLectura) return;
       const prev = stack[stack.length - 1];
       historia.current[lunes] = stack.slice(0, -1);
       // Si había un guardado con debounce pendiente (edición a <500ms de
@@ -89,7 +94,7 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
       setPlanes((cur) => ({ ...cur, [lunes]: prev }));
       void api.guardarPlan(campoId, aInput(prev));
     },
-    [campoId],
+    [campoId, soloLectura],
   );
 
   useEffect(() => {
@@ -168,7 +173,7 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
 
   const repetirAdelante = async (lunes: string, n: number) => {
     const origen = planesRef.current[lunes];
-    if (!origen) return;
+    if (!origen || soloLectura) return;
     for (let i = 1; i <= n; i++) {
       const destino = moverSemana(semanaDe(lunes), i).lunes;
       const datosDestino = await api.planSemana(campoId, destino);

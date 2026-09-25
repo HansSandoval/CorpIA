@@ -27,6 +27,7 @@ import { exportarProgramaDiarioPdf } from "@/lib/exportarProgramaDiarioPdf";
 import { logoUrl } from "@/lib/logo";
 import type { Grupo } from "./planUtils";
 import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
+import { useCampo } from "@/context/CampoProvider";
 
 type Arrastre = { codigo: string; sector: string; orden: number };
 
@@ -52,6 +53,7 @@ export function ProgramaDiarioPopover({
   onCerrar: () => void;
 }) {
   const pd = useProgramaDiario(campoId, fecha, bloquesPorSectorFecha, onMoverEntreDias);
+  const { soloLectura } = useCampo();
   const [autoAbierto, setAutoAbierto] = useState(false);
   const [descargarAbierto, setDescargarAbierto] = useState(false);
   const [logoSrc, setLogoSrc] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function ProgramaDiarioPopover({
         </header>
 
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
-          <div style={{ position: "relative" }}>
+          {!soloLectura && <div style={{ position: "relative" }}>
             <GhostButton onClick={() => setAutoAbierto((v) => !v)}>
               <Wand2 size={13} /> planificar automático
             </GhostButton>
@@ -124,7 +126,7 @@ export function ProgramaDiarioPopover({
                 onCerrar={() => setAutoAbierto(false)}
               />
             )}
-          </div>
+          </div>}
           <div style={{ flex: 1 }} />
           <div style={{ position: "relative" }}>
             <GhostButton onClick={() => setDescargarAbierto((v) => !v)}>
@@ -197,7 +199,7 @@ export function ProgramaDiarioPopover({
               </>
             )}
           </div>
-          <button
+          {!soloLectura && <button
             onClick={() => void pd.guardar()}
             disabled={pd.guardando}
             style={{
@@ -213,7 +215,7 @@ export function ProgramaDiarioPopover({
             }}
           >
             {pd.guardando ? "guardando…" : pd.guardadoOk === false ? "reintentar" : "guardar"}
-          </button>
+          </button>}
         </div>
 
         {pd.avisos.length > 0 && (
@@ -345,7 +347,7 @@ export function ProgramaDiarioPopover({
                           >
                             {codigo ? (
                               <span
-                                draggable
+                                draggable={!soloLectura}
                                 onDragStart={() => setArrastrando({ codigo, sector: s, orden: t.orden })}
                                 onDragEnd={() => setArrastrando(null)}
                                 style={{

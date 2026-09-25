@@ -4,19 +4,27 @@
  */
 
 // ------------------------------------------------------------------------- auth
-// Fase 2, infraestructura ya construida pero NO exigida todavía en las rutas
-// existentes (`CampoAccessGuard` solo la aplica si `AUTH_ENFORCE=true` — ver
-// su comentario). El frontend hoy no tiene pantalla de login; activarlo sin
-// eso rompería la app en uso. `/auth/login` y `/auth/me` sí están montados y
-// funcionan si hay Postgres con usuarios sembrados.
-export type RolUsuario = "admin" | "jefe" | "operador";
+/**
+ * Rol global de cada usuario (uno por persona):
+ *   admin       — todo, incluida la administración de usuarios.
+ *   general     — ve y edita todos los campos.
+ *   admin_campo — ve todos los campos, edita solo los que tiene asignados.
+ *   auditor     — ve todos los campos, no edita nada.
+ */
+export type RolUsuario = "admin" | "general" | "admin_campo" | "auditor";
+export const ROLES: readonly RolUsuario[] = ["admin", "general", "admin_campo", "auditor"];
+
+/** Clave con la que se crea (o restablece) un usuario. Obliga a cambiarla al entrar. */
+export const PASSWORD_INICIAL = "Corpia123";
 
 export interface UsuarioPublico {
   id: string;
   nombre: string;
   email: string;
-  /** Rol por campo — vacío si no tiene acceso a ninguno. */
-  campos: { campoId: string; rol: RolUsuario }[];
+  rol: RolUsuario;
+  /** Códigos de campo que puede editar un `admin_campo` (vacío para los demás roles). */
+  camposAsignados: string[];
+  debeCambiarPassword: boolean;
 }
 
 export interface LoginInput {
@@ -24,10 +32,43 @@ export interface LoginInput {
   password: string;
 }
 
+/** La sesión viaja en una cookie httpOnly; el cuerpo solo informa quién entró. */
 export interface LoginResultado {
-  accessToken: string;
   expiraEn: string; // ISO
   usuario: UsuarioPublico;
+}
+
+/** Fila de la pantalla de administración de usuarios. */
+export interface UsuarioAdmin extends UsuarioPublico {
+  activo: boolean;
+  bloqueado: boolean;
+  ultimoAcceso: string | null;
+  creadoEn: string;
+}
+
+export interface UsuarioCrearInput {
+  nombre: string;
+  email: string;
+  rol: RolUsuario;
+  camposAsignados?: string[];
+}
+
+export interface UsuarioEditarInput {
+  nombre?: string;
+  email?: string;
+  rol?: RolUsuario;
+  camposAsignados?: string[];
+  activo?: boolean;
+}
+
+export interface EntradaAuditoria {
+  id: string;
+  fecha: string;
+  usuario: string | null;
+  accion: string;
+  campo: string | null;
+  detalle: unknown;
+  ip: string | null;
 }
 
 export interface Campo {
@@ -250,6 +291,42 @@ export interface RiegoLargoBloque {
   frecuenciaDias: number;
   proximo: string | null;
   diasParaProximo: number | null;
+}
+
+// -------------------------------------------------- comparación plan vs. real
+// Cruza lo planificado (`PlanSemana.horas`) con lo efectivamente regado
+// (`registro_riego`, hoy cargado a mano — más adelante también desde el
+// informe .xls del ICC o `/api/accumulation/valves`). Ver `RiegoStore` y
+// `comparacion.logic.ts`. Margen de tolerancia: `MARGEN_CUMPLIMIENTO`.
+
+export const MARGEN_CUMPLIMIENTO = 0.06; // ±6%
+
+export type EstadoCumplimiento = "ok" | "bajo" | "sobre" | "no_regado" | "sin_plan";
+
+export interface ComparacionCelda {
+  bloqueId: string;
+  fecha: string; // ISO
+  planificado: number; // horas
+  regado: number; // horas
+  fuente: FuenteRegistro | null; // null si no hay ningún registro ese día
+  estado: EstadoCumplimiento;
+}
+
+export type FuenteRegistro = "manual" | "wiseconn" | "icc_pro";
+
+export interface ResumenBloqueComparacion {
+  bloqueId: string;
+  dias: ComparacionCelda[];
+  planificadoTotal: number;
+  regadoTotal: number;
+  estado: EstadoCumplimiento; // agregado del rango — el peor estado de sus días con plan
+}
+
+export interface ComparacionRiego {
+  desde: string;
+  hasta: string;
+  margen: number;
+  bloques: ResumenBloqueComparacion[];
 }
 
 /**

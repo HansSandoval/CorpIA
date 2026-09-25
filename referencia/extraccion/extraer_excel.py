@@ -154,6 +154,8 @@ def extraer(path: str) -> dict:
         if not cod:
             continue
         cod = str(cod).strip().upper()
+        if cod.startswith("TOTAL"):  # fila de totales, no es un bloque
+            continue
         f = ws.cell(row=r, column=8).value
         h = num(ws.cell(row=r, column=9).value)
         riego_largo[cod] = {

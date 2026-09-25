@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseArrayPipe, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { CampoAccessGuard } from "../common/guards/campo-access.guard";
+import { SoloCalculo } from "../auth/guards";
 import { PlanificacionService } from "./planificacion.service";
 import { LunesQueryDto, PlanSemanaInputDto } from "./dto/plan-semana-input.dto";
 import { AutoPlanRequestDto } from "./dto/auto-plan-request.dto";
@@ -36,6 +37,7 @@ export class PlanificacionController {
   }
 
   @Post("planificacion/semana/auto")
+  @SoloCalculo()
   auto(@Param("campoId") campoId: string, @Body() body: AutoPlanRequestDto) {
     return this.planificacion.auto(campoId, body);
   }

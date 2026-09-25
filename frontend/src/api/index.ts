@@ -22,6 +22,7 @@ import type {
   ProgramaDiarioAutoRequest,
   ProgramaDiarioAutoResultado,
   ProgramaDiarioInput,
+  ComparacionRiego,
   RegistroDia,
   RegistroMes,
   ResumenCampo,
@@ -84,6 +85,12 @@ export const api = {
   },
   resumen(campoId: string, anioMes?: string): Promise<ResumenCampo> {
     return USE_MOCK ? demora(mock.mockResumen(anioMes)) : http(`/campos/${campoId}/resumen`, { mes: anioMes });
+  },
+  /** Plan vs. real — sin `desde`/`hasta`, la semana en curso. Ver `comparacionRiego.ts`. */
+  comparacionRiego(campoId: string, desde?: string, hasta?: string): Promise<ComparacionRiego> {
+    return USE_MOCK
+      ? demora(mock.mockComparacionRiego(campoId, desde, hasta))
+      : http(`/campos/${campoId}/riego/comparacion`, { desde, hasta });
   },
 
   // ----------------------------------------------------------- planificación

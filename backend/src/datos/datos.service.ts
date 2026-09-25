@@ -76,6 +76,13 @@ export class DatosService {
   constructor() {
     const path = join(__dirname, "..", "..", "prisma", "seed-data.json");
     this.data = JSON.parse(readFileSync(path, "utf-8")) as ExcelData;
+    // El JSON no pasa por el typecheck: si se re-extrajo el Excel con un script
+    // viejo, `caudal_lts_seg` falta y la ventana de caudal del programa diario
+    // se rompe en silencio. Mejor fallar al arrancar.
+    const sinCaudal = this.data.bloques.filter((b) => typeof b.caudal_lts_seg !== "number").map((b) => b.codigo);
+    if (sinCaudal.length) {
+      throw new Error(`seed-data.json: ${sinCaudal.length} bloques sin caudal_lts_seg (${sinCaudal.slice(0, 5).join(", ")}…)`);
+    }
     new Logger("DatosService").log(
       `Excel cargado: ${this.data.bloques.length} bloques, generado ${this.data.meta.generado}`,
     );

@@ -6,6 +6,7 @@
 import { EXCEL, MES_NUM, NUM_MES } from "@/data/excel";
 import { diasEntre, semanaDe, sumarDias } from "@/lib/semana";
 import { calcularSemana } from "@/lib/reposicion";
+import { compararRiego, type RegadoDia } from "@/lib/comparacionRiego";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
 import { generarProgramaDiario } from "@/lib/programaDiario";
 import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_FIJOS } from "./types";
@@ -30,6 +31,7 @@ import type {
   Campo,
   CaudalimetroMes,
   ClimaDia,
+  ComparacionRiego,
   EtoHistorico,
   EtoHistoricoInput,
   EtoHistoricoMes,
@@ -46,6 +48,7 @@ import type {
   RiegoLargoBloque,
   SemanaDatos,
 } from "./types";
+import { MARGEN_CUMPLIMIENTO } from "./types";
 
 const CAMPO_ID = "la-redonda";
 const CICLO_LARGO = EXCEL.meta.dias_ciclo_riego_largo || 15;
@@ -509,6 +512,42 @@ export function mockGuardarPlan(campoId = CAMPO_ID, input: PlanSemanaInput): Pla
   };
   guardarPlan(campoId, lunes, plan);
   return mockPlanSemana(campoId, lunes);
+}
+
+// --------------------------------------------- comparación plan vs. real
+/**
+ * Plan vs. real, sin `desde`/`hasta` la semana en curso. Lo planificado sale
+ * de `mockPlanSemana` (semana a semana); lo regado, del histórico Excel —
+ * en mock no hay overlay de registro manual todavía (eso lo cubre
+ * `RiegoStore` en el backend real). Ver `comparacionRiego.ts`.
+ */
+export function mockComparacionRiego(campoId = CAMPO_ID, desde?: string, hasta?: string): ComparacionRiego {
+  const desdeIso = desde ?? semanaDe(hoy()).lunes;
+  const hastaIso = hasta ?? sumarDias(semanaDe(hoy()).lunes, 6);
+  const fechas = Array.from({ length: diasEntre(desdeIso, hastaIso) + 1 }, (_, i) => sumarDias(desdeIso, i));
+  const bloques = mockBloques(campoId).map((b) => b.id);
+
+  const planificado: Record<string, (number | null)[]> = {};
+  for (const b of bloques) planificado[b] = fechas.map(() => null);
+  const lunesDelRango = new Set(fechas.map((f) => semanaDe(f).lunes));
+  for (const lunes of lunesDelRango) {
+    const plan = mockPlanSemana(campoId, lunes);
+    plan.dias.forEach((fecha, i) => {
+      const idx = fechas.indexOf(fecha);
+      if (idx < 0) return;
+      for (const b of bloques) planificado[b][idx] = plan.horas[b]?.[i] ?? null;
+    });
+  }
+
+  const regado: Record<string, (RegadoDia | null)[]> = {};
+  for (const b of bloques) regado[b] = fechas.map(() => null);
+  for (const r of mockRegistroDiario(desdeIso, hastaIso)) {
+    const idx = fechas.indexOf(r.fecha);
+    if (idx < 0 || !(r.bloqueId in regado) || r.horasRiego <= 0) continue;
+    regado[r.bloqueId][idx] = { horas: r.horasRiego, fuente: "manual" };
+  }
+
+  return compararRiego({ fechas, bloques, planificado, regado, margen: MARGEN_CUMPLIMIENTO });
 }
 
 export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlanResultado {

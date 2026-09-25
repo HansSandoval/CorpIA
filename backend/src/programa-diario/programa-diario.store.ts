@@ -94,15 +94,12 @@ export class ProgramaDiarioStore {
   }
 
   private async leerPrisma(campoUuid: string, fecha: string): Promise<ProgramaGuardado | null> {
-    // OJO: no seleccionar `nota` acá — esa columna es nueva en el schema y
-    // todavía no tiene migración aplicada en la base real. Seleccionar todo
-    // por defecto (o pedirla) tira "column does not exist" y rompe el
-    // traspaso del plan semanal al diario. Sacar este comentario (y volver a
-    // pedir `nota`) recién cuando exista la migración.
+    // `nota` existe en la BD desde la migración `asegurar_nota_y_horas_disponibles`.
     const prog = await this.prisma.programaDiario.findUnique({
       where: { campoId_fecha: { campoId: campoUuid, fecha: new Date(fecha) } },
       select: {
         actualizadoEn: true,
+        nota: true,
         turnos: {
           orderBy: { orden: "asc" },
           select: {
@@ -120,7 +117,7 @@ export class ProgramaDiarioStore {
         horaInicio: t.horaInicio,
         bloques: t.bloques.map((b) => b.bloque.codigo),
       })),
-      nota: null, // ídem — sin columna todavía, ver comentario arriba
+      nota: prog.nota,
       actualizadoEn: prog.actualizadoEn.toISOString(),
     };
   }
@@ -129,7 +126,7 @@ export class ProgramaDiarioStore {
     campoUuid: string,
     fecha: string,
     turnos: TurnoGuardado[],
-    _nota: string | null,
+    nota: string | null,
     siVersion?: string,
   ): Promise<void> {
     if (siVersion) {
@@ -150,12 +147,10 @@ export class ProgramaDiarioStore {
     });
     const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
 
-    // `_nota` no se persiste todavía en Postgres — falta la migración de la
-    // columna (ver `leerPrisma`). Se guarda igual en el fallback de archivo.
     const prog = await this.prisma.programaDiario.upsert({
       where: { campoId_fecha: { campoId: campoUuid, fecha: new Date(fecha) } },
-      create: { campoId: campoUuid, fecha: new Date(fecha) },
-      update: {},
+      create: { campoId: campoUuid, fecha: new Date(fecha), nota },
+      update: { nota },
     });
 
     // Reemplazo completo del día: es chico (~10-20 filas) y así no hay que

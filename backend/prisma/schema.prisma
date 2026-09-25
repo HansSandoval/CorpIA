@@ -19,10 +19,16 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// Rol global del usuario (uno por persona):
+///   admin        — todo: edita cualquier campo y administra usuarios.
+///   general      — ve y edita todos los campos; no administra usuarios.
+///   admin_campo  — ve todos los campos, edita solo los asignados en `usuarios_campos`.
+///   auditor      — ve todos los campos, no edita nada.
 enum RolUsuario {
   admin
-  jefe
-  operador
+  general
+  admin_campo
+  auditor
 
   @@map("rol_usuario")
 }
@@ -66,23 +72,45 @@ model Campo {
 }
 
 model Usuario {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  nombre       String
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  activo       Boolean  @default(true)
-  creadoEn     DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+  id                    String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre                String     @db.VarChar(120)
+  /// Siempre en minúsculas (lo normaliza el servicio).
+  email                 String     @unique @db.VarChar(200)
+  passwordHash          String     @map("password_hash")
+  rol                   RolUsuario @default(auditor)
+  /// Baja lógica: un usuario inactivo no puede entrar, pero su historial queda.
+  activo                Boolean    @default(true)
+  /// true al crearlo o al restablecer su clave a la inicial: no puede usar la
+  /// app hasta cambiarla.
+  debeCambiarPassword   Boolean    @default(true) @map("debe_cambiar_password")
+  passwordActualizadaEn DateTime?  @map("password_actualizada_en") @db.Timestamptz(6)
+  intentosFallidos      Int        @default(0) @map("intentos_fallidos") @db.SmallInt
+  bloqueadoHasta        DateTime?  @map("bloqueado_hasta") @db.Timestamptz(6)
+  /// Se incrementa al cambiar clave / desactivar / cambiar rol: invalida todas
+  /// las sesiones emitidas antes (el JWT lleva la versión).
+  tokenVersion          Int        @default(0) @map("token_version")
+  ultimoAcceso          DateTime?  @map("ultimo_acceso") @db.Timestamptz(6)
+  creadoPorId           String?    @map("creado_por_id") @db.Uuid
+  creadoEn              DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn         DateTime   @default(now()) @updatedAt @map("actualizado_en") @db.Timestamptz(6)
 
-  campos    UsuarioCampo[]
-  registros RegistroRiego[]
+  creadoPor          Usuario?            @relation("UsuarioCreador", fields: [creadoPorId], references: [id], onDelete: SetNull)
+  creados            Usuario[]           @relation("UsuarioCreador")
+  campos             UsuarioCampo[]
+  registros          RegistroRiego[]
+  tokensRecuperacion TokenRecuperacion[]
+  auditoria          Auditoria[]
 
+  @@index([rol, activo])
   @@map("usuarios")
 }
 
+/// Campos que un `admin_campo` puede EDITAR (los demás roles no la usan: ven
+/// todo, y admin/general editan todo).
 model UsuarioCampo {
-  usuarioId String     @map("usuario_id") @db.Uuid
-  campoId   String     @map("campo_id") @db.Uuid
-  rol       RolUsuario @default(operador)
+  usuarioId String   @map("usuario_id") @db.Uuid
+  campoId   String   @map("campo_id") @db.Uuid
+  creadoEn  DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
 
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
   campo   Campo   @relation(fields: [campoId], references: [id], onDelete: Cascade)
@@ -90,6 +118,42 @@ model UsuarioCampo {
   @@id([usuarioId, campoId])
   @@index([campoId])
   @@map("usuarios_campos")
+}
+
+/// Token de "olvidé mi contraseña". Se guarda solo el hash SHA-256 (el token
+/// en claro viaja una vez, en el correo). Un solo uso, vence a los 30 min.
+model TokenRecuperacion {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  usuarioId String    @map("usuario_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiraEn  DateTime  @map("expira_en") @db.Timestamptz(6)
+  usadoEn   DateTime? @map("usado_en") @db.Timestamptz(6)
+  ip        String?   @db.VarChar(64)
+  creadoEn  DateTime  @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId, creadoEn])
+  @@map("tokens_recuperacion")
+}
+
+/// Bitácora inmutable: logins, cambios de clave, gestión de usuarios y toda
+/// escritura sobre datos de un campo. Solo se inserta, nunca se actualiza.
+model Auditoria {
+  id        BigInt   @id @default(autoincrement())
+  usuarioId String?  @map("usuario_id") @db.Uuid
+  accion    String   @db.VarChar(60)
+  /// Código del campo afectado (null para acciones globales como login).
+  campo     String?  @db.VarChar(80)
+  detalle   Json?
+  ip        String?  @db.VarChar(64)
+  creadoEn  DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  usuario Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+
+  @@index([creadoEn])
+  @@index([usuarioId, creadoEn])
+  @@map("auditoria")
 }
 
 model IntegracionCampo {
@@ -111,14 +175,14 @@ model IntegracionCampo {
 }
 
 model PlantillaRiego {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  campoId      String   @map("campo_id") @db.Uuid
-  nombre       String
-  creadoEn     DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId       String   @map("campo_id") @db.Uuid
+  nombre        String
+  creadoEn      DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
   actualizadoEn DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
 
-  campo  Campo                 @relation(fields: [campoId], references: [id], onDelete: Cascade)
-  meses  PlantillaRiegoMes[]
+  campo   Campo               @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  meses   PlantillaRiegoMes[]
   bloques Bloque[]
 
   @@map("plantillas_riego")
@@ -164,13 +228,13 @@ model Bloque {
   creadoEn                 DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
   actualizadoEn            DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
 
-  campo               Campo                @relation(fields: [campoId], references: [id], onDelete: Cascade)
-  plantillaRiego      PlantillaRiego?      @relation(fields: [plantillaRiegoId], references: [id])
-  registros           RegistroRiego[]
-  eventos             RiegoEvento[]
-  caudalimetro        CaudalimetroMensual[]
-  planBloqueDia       PlanBloqueDia[]
-  riegoLargoOverride  RiegoLargoOverride?
+  campo                 Campo                  @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  plantillaRiego        PlantillaRiego?        @relation(fields: [plantillaRiegoId], references: [id])
+  registros             RegistroRiego[]
+  eventos               RiegoEvento[]
+  caudalimetro          CaudalimetroMensual[]
+  planBloqueDia         PlanBloqueDia[]
+  riegoLargoOverride    RiegoLargoOverride?
   programaDiarioBloques ProgramaDiarioBloque[]
 
   @@unique([campoId, codigo])
@@ -257,29 +321,28 @@ model RegistroRiego {
   usuarioId    String?    @map("usuario_id") @db.Uuid
   creadoEn     DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
 
-  bloque  Bloque   @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
-  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+  bloque  Bloque   @relation(fields: [bloqueId], references: [id], onDelete: Restrict)
+  usuario Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
 
   @@unique([bloqueId, fecha])
-  @@index([bloqueId, fecha])
   @@map("registro_riego")
 }
 
 model RiegoEvento {
-  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  bloqueId      String     @map("bloque_id") @db.Uuid
-  fechaApertura DateTime   @map("fecha_apertura") @db.Timestamptz(6)
-  fechaCierre   DateTime?  @map("fecha_cierre") @db.Timestamptz(6)
+  id                 String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bloqueId           String     @map("bloque_id") @db.Uuid
+  fechaApertura      DateTime   @map("fecha_apertura") @db.Timestamptz(6)
+  fechaCierre        DateTime?  @map("fecha_cierre") @db.Timestamptz(6)
   // OJO: tiempo de reloj, NO horas regadas. Ver ARQUITECTURA §4.1.
   // (columna GENERATED en el .sql; acá queda como opcional de solo lectura)
-  duracionRelojHoras Decimal? @map("duracion_reloj_horas") @db.Decimal(6, 2)
-  horasRegadas  Decimal?   @map("horas_regadas") @db.Decimal(6, 2)
-  caudalM3h     Decimal?   @map("caudal_m3h") @db.Decimal(8, 2)
-  m3Totalizados Decimal?   @map("m3_totalizados") @db.Decimal(9, 2)
-  fuente        FuenteDato @default(icc_pro)
-  creadoEn      DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
+  duracionRelojHoras Decimal?   @map("duracion_reloj_horas") @db.Decimal(6, 2)
+  horasRegadas       Decimal?   @map("horas_regadas") @db.Decimal(6, 2)
+  caudalM3h          Decimal?   @map("caudal_m3h") @db.Decimal(8, 2)
+  m3Totalizados      Decimal?   @map("m3_totalizados") @db.Decimal(9, 2)
+  fuente             FuenteDato @default(icc_pro)
+  creadoEn           DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
 
-  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Restrict)
 
   @@index([bloqueId, fechaApertura])
   @@map("riego_eventos")
@@ -298,7 +361,6 @@ model ClimaDiario {
   campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
 
   @@unique([campoId, fecha])
-  @@index([campoId, fecha])
   @@map("clima_diario")
 }
 
@@ -333,27 +395,25 @@ model EtoPlanConfig {
 /// vista (7 valores lun→dom, editables) y el modo del automático. Las celdas
 /// van en `plan_bloque_dia`. Ver PLANIFICACION_DISEÑO.md §4.1.
 model PlanSemana {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  campoId        String   @map("campo_id") @db.Uuid
-  lunes          DateTime @db.Date
-  modo           String   @default("historico") // "historico" | "frecuencia"
-  frecuenciaDias Int      @default(2) @map("frecuencia_dias") @db.SmallInt
+  id                        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId                   String   @map("campo_id") @db.Uuid
+  lunes                     DateTime @db.Date
+  modo                      String   @default("historico") // "historico" | "frecuencia"
+  frecuenciaDias            Int      @default(2) @map("frecuencia_dias") @db.SmallInt
   // 7 valores lun→dom (con nulls). Van como JSON — son arreglos que se leen y
   // escriben siempre junto con la cabecera, no se consultan sueltos.
-  et0            Json // teórico (histórico)
-  et0Real        Json?    @map("et0_real") // medido de verdad; null = sin dato ("–")
-  lluvia         Json
+  et0                       Json // teórico (histórico)
+  et0Real                   Json?    @map("et0_real") // medido de verdad; null = sin dato ("–")
+  lluvia                    Json
   /// Horas de turno manual por sector (7 valores lun→dom, con nulls) — capacidad
-  /// vs. horas a regar. Pendiente de migración; `plan-store.ts` todavía no la
-  /// lee ni escribe (ver comentario ahí) — no sacar ese guard hasta aplicarla.
-  horasDisponiblesPorSector Json? @map("horas_disponibles_por_sector")
-  actualizadoEn  DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
+  /// vs. horas a regar.
+  horasDisponiblesPorSector Json?    @map("horas_disponibles_por_sector")
+  actualizadoEn             DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
 
   campo  Campo           @relation(fields: [campoId], references: [id], onDelete: Cascade)
   celdas PlanBloqueDia[]
 
   @@unique([campoId, lunes])
-  @@index([campoId, lunes])
   @@map("plan_semana")
 }
 
@@ -361,15 +421,15 @@ model PlanSemana {
 /// (`auto` | `manual` | null = riego real registrado) y la anotación
 /// color + nota. Solo se guardan las celdas con contenido.
 model PlanBloqueDia {
-  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  planId      String  @map("plan_id") @db.Uuid
-  bloqueId    String  @map("bloque_id") @db.Uuid
-  dia         Int     @db.SmallInt // 0-6, lun→dom
-  horas       Decimal? @db.Decimal(5, 2)
-  origen      String? // "auto" | "manual" | null
-  riegoLargo  Boolean @default(false) @map("riego_largo")
-  color       String? // "rojo" | "amarillo" | "azul" | "verde" | null
-  nota        String  @default("")
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  planId     String   @map("plan_id") @db.Uuid
+  bloqueId   String   @map("bloque_id") @db.Uuid
+  dia        Int      @db.SmallInt // 0-6, lun→dom
+  horas      Decimal? @db.Decimal(5, 2)
+  origen     String? // "auto" | "manual" | null
+  riegoLargo Boolean  @default(false) @map("riego_largo")
+  color      String? // "rojo" | "amarillo" | "azul" | "verde" | null
+  nota       String   @default("")
 
   plan   PlanSemana @relation(fields: [planId], references: [id], onDelete: Cascade)
   bloque Bloque     @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
@@ -394,10 +454,10 @@ model AyudaContextual {
 }
 
 model CaudalimetroMensual {
-  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  bloqueId String  @map("bloque_id") @db.Uuid
-  anio     Int     @db.SmallInt
-  mes      Int     @db.SmallInt
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bloqueId String   @map("bloque_id") @db.Uuid
+  anio     Int      @db.SmallInt
+  mes      Int      @db.SmallInt
   m3Reales Decimal? @map("m3_reales") @db.Decimal(9, 2)
 
   bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)

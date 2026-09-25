@@ -9,6 +9,7 @@ import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { GhostButton } from "@/design/primitives";
 import { api, type EtoHistorico } from "@/api";
 import { NOM_MES } from "@/lib/semana";
+import { useCampo } from "@/context/CampoProvider";
 
 const ORDEN = [5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3, 4]; // temporada mayo→abril
 
@@ -23,6 +24,7 @@ export function EtoHistoricoModal({
   onCerrar: () => void;
   onGuardado: (e: EtoHistorico) => void;
 }) {
+  const { soloLectura } = useCampo();
   const [valores, setValores] = useState<Record<string, number | null>>({});
   const [anios, setAnios] = useState<number[]>(inicial.aniosPromedio);
   const [guardando, setGuardando] = useState(false);
@@ -54,6 +56,7 @@ export function EtoHistoricoModal({
     setAnios((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a].sort((x, y) => x - y)));
 
   const guardar = async () => {
+    if (soloLectura) return;
     setGuardando(true);
     setError(null);
     try {
@@ -195,8 +198,8 @@ export function EtoHistoricoModal({
           {error && (
             <span style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.alert, marginRight: "auto" }}>{error}</span>
           )}
-          <GhostButton onClick={onCerrar}>cancelar</GhostButton>
-          <button
+          <GhostButton onClick={onCerrar}>{soloLectura ? "cerrar" : "cancelar"}</GhostButton>
+          {!soloLectura && <button
             onClick={guardar}
             disabled={guardando}
             style={{
@@ -212,7 +215,7 @@ export function EtoHistoricoModal({
             }}
           >
             {guardando ? "guardando…" : "guardar"}
-          </button>
+          </button>}
         </footer>
         <div style={{ padding: "0 18px 16px", fontFamily: FONT_SANS, fontSize: 11, color: T.muted }}>
           El promedio alimenta la demanda de ETo del plan automático y la meta de reposición.

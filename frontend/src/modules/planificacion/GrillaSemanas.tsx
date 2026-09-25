@@ -21,6 +21,7 @@ import type {
   OrigenCelda,
 } from "@/api";
 import { useAsync } from "@/lib/useAsync";
+import { useCampo } from "@/context/CampoProvider";
 import { calcularSemana, etoEfectivo, type ResumenSemana } from "@/lib/reposicion";
 import { COLOR_CELDA, COLORES_CELDA } from "@/lib/coloresCelda";
 import {
@@ -104,6 +105,7 @@ export function GrillaSemanas({
     aplicarAuto, vaciarRango,
   } = auto;
   const { etoAbierto, setEtoAbierto, eto: etoValor, setEtoOverride } = eto;
+  const { soloLectura } = useCampo();
   const { largoPorBloque, guardarRiegoLargo } = largo;
   const {
     anotEditar, setAnotEditar, filaEditar, setFilaEditar, menuSemana, setMenuSemana,
@@ -398,7 +400,7 @@ export function GrillaSemanas({
             <option value="sobre">sobre meta</option>
           </select>
 
-          <div style={{ position: "relative" }}>
+          {!soloLectura && <div style={{ position: "relative" }}>
             <BtnAccion onClick={() => setAutoAbierto((v) => !v)} activo={autoAbierto}>
               <Wand2 size={13} /> planificar automático
             </BtnAccion>
@@ -420,7 +422,7 @@ export function GrillaSemanas({
                 onCerrar={() => setAutoAbierto(false)}
               />
             )}
-          </div>
+          </div>}
           <BtnAccion onClick={() => setEtoAbierto(true)}>
             <LineChart size={13} /> ETo histórico
           </BtnAccion>
@@ -639,7 +641,7 @@ export function GrillaSemanas({
                       <tr key={b.id}>
                         <td
                           style={{ ...tdBloque, ...stickyL, cursor: "pointer" }}
-                          onClick={() => setFilaEditar(b.id)}
+                          onClick={() => !soloLectura && setFilaEditar(b.id)}
                           title="editar este bloque"
                         >
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -682,7 +684,7 @@ export function GrillaSemanas({
                                 <td
                                   key={`${s.lunes}-${di}`}
                                   onDoubleClick={() =>
-                                    setAnotEditar({ lunes: s.lunes, bloqueId: b.id, dia: di })
+                                    !soloLectura && setAnotEditar({ lunes: s.lunes, bloqueId: b.id, dia: di })
                                   }
                                   style={{
                                     ...tdCell,
@@ -1827,6 +1829,7 @@ function AyudaContextualPie({ campoId, mes }: { campoId: string; mes: number }) 
   }, [q.data]);
   const [editar, setEditar] = useState<string | null>(null);
   const [borrador, setBorrador] = useState("");
+  const { soloLectura } = useCampo();
 
   if (!items?.length) return null;
 
@@ -1845,7 +1848,7 @@ function AyudaContextualPie({ campoId, mes }: { campoId: string; mes: number }) 
             <span style={{ fontFamily: FONT_MONO, fontSize: 10, fontWeight: 600, letterSpacing: 0.6, color: T.inkSoft }}>
               {it.zona} · {NOM_MES[mes - 1].toUpperCase()}
             </span>
-            {editar === it.zona ? (
+            {soloLectura ? null : editar === it.zona ? (
               <button
                 onClick={() => guardar(it)}
                 style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.crop, background: "none", border: "none", cursor: "pointer" }}
@@ -1912,8 +1915,10 @@ function NumCell({
   emphasize?: boolean;
   origen?: OrigenCelda | null;
 }) {
+  const { soloLectura } = useCampo();
   return (
     <input
+      readOnly={soloLectura}
       type="number"
       inputMode="decimal"
       step={step}

@@ -5,6 +5,7 @@
  * §Q5.
  */
 import { useMemo, useState } from "react";
+import { useCampo } from "@/context/CampoProvider";
 import { api } from "@/api";
 import type { PlanSemana, RiegoLargoBloque } from "@/api";
 import { diasEntre, type Semana } from "@/lib/semana";
@@ -26,7 +27,9 @@ export function useRiegoLargo(params: {
   const largoPorBloque = useMemo(() => new Map((largo ?? []).map((l) => [l.bloqueId, l])), [largo]);
 
   /** Guarda un patch parcial (próximo y/o frecuencia) — nunca toca horas. */
+  const { soloLectura } = useCampo();
   const guardarRiegoLargo = async (bloqueId: string, patch: RiegoLargoPatch) => {
+    if (soloLectura) return;
     const actualizado = await api.guardarRiegoLargo(campoId, bloqueId, patch);
     setLargoOverride(actualizado);
     const nuevo = actualizado.find((l) => l.bloqueId === bloqueId);

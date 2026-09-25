@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { CampoAccessGuard } from "../common/guards/campo-access.guard";
+import { SoloCalculo } from "../auth/guards";
 import { ProgramaDiarioService } from "./programa-diario.service";
 import { FechaQueryDto, ProgramaDiarioInputDto } from "./dto/programa-diario-input.dto";
 import { ProgramaDiarioAutoRequestDto } from "./dto/programa-diario-auto-request.dto";
@@ -20,6 +21,7 @@ export class ProgramaDiarioController {
   }
 
   @Post("auto")
+  @SoloCalculo()
   auto(@Param("campoId") campoId: string, @Body() body: ProgramaDiarioAutoRequestDto) {
     return this.programa.auto(campoId, body);
   }

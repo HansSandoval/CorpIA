@@ -12,6 +12,29 @@ npm run build
 npm run typecheck
 ```
 
+## Arranque con Docker
+
+Desde `backend/`, con Docker Desktop iniciado:
+
+```bash
+docker compose up --build
+```
+
+La aplicación queda disponible en `http://localhost:8080` y la API directa en
+`http://localhost:3000`. Dentro de Docker, el backend se conecta a PostgreSQL
+usando el nombre del servicio `db`, no `localhost`. Las migraciones se aplican
+al iniciar el contenedor de la API y el seed idempotente carga los datos de
+referencia.
+
+Para detener los servicios sin borrar la base:
+
+```bash
+docker compose down
+```
+
+El volumen `riego_data` conserva PostgreSQL. No uses `docker compose down -v`
+si quieres mantener esos datos.
+
 **No necesita Postgres para arrancar**: si no hay base, avisa y sigue sirviendo
 los datos del Excel (`prisma/seed-data.json`). La planificación (planes de
 semana, ETo histórico, ayuda contextual) se guarda en `.data/` como JSON.
@@ -73,7 +96,10 @@ src/
 ├── common/
 │   ├── guards/campo-access.guard.ts   Aísla el multi-tenant (Fase 2 lo llena)
 │   └── decorators/campo-id.decorator.ts
-├── auth/            Vacío — Fase 2 (login, JWT, roles admin/jefe/operador)
+├── auth/            Login, sesión (cookie httpOnly), roles, cambio/recuperación de clave
+├── usuarios/        Administración de usuarios (solo admin)
+├── auditoria/       Bitácora + interceptor de escrituras
+├── correo/          SMTP (nodemailer)
 ├── integraciones/
 │   ├── wiseconn/    Stub. Todo lo que sabemos de la API, en el código.
 │   └── icc-pro/     Stub. OAuth2 on-premise. Ver ARQUITECTURA §5.2.

@@ -3,6 +3,71 @@
  * Mientras no exista, `api/mock.ts` las arma desde `src/data`.
  */
 
+// ------------------------------------------------------------------------- auth
+// Mismas formas que backend/src/contracts (sección auth).
+
+export type RolUsuario = "admin" | "general" | "admin_campo" | "auditor";
+
+export const ROL_ETIQUETA: Record<RolUsuario, string> = {
+  admin: "Administrador",
+  general: "General",
+  admin_campo: "Administrador de campo",
+  auditor: "Auditor",
+};
+
+export const ROL_DESCRIPCION: Record<RolUsuario, string> = {
+  admin: "Edita todo y administra usuarios.",
+  general: "Ve y edita todos los campos.",
+  admin_campo: "Ve todos los campos; edita solo los asignados.",
+  auditor: "Ve todos los campos; no edita.",
+};
+
+export interface UsuarioPublico {
+  id: string;
+  nombre: string;
+  email: string;
+  rol: RolUsuario;
+  camposAsignados: string[];
+  debeCambiarPassword: boolean;
+}
+
+export interface LoginResultado {
+  expiraEn: string;
+  usuario: UsuarioPublico;
+}
+
+export interface UsuarioAdmin extends UsuarioPublico {
+  activo: boolean;
+  bloqueado: boolean;
+  ultimoAcceso: string | null;
+  creadoEn: string;
+}
+
+export interface UsuarioCrearInput {
+  nombre: string;
+  email: string;
+  rol: RolUsuario;
+  camposAsignados?: string[];
+}
+
+export interface UsuarioEditarInput {
+  nombre?: string;
+  email?: string;
+  rol?: RolUsuario;
+  camposAsignados?: string[];
+  activo?: boolean;
+}
+
+export interface EntradaAuditoria {
+  id: string;
+  fecha: string;
+  usuario: string | null;
+  accion: string;
+  campo: string | null;
+  detalle: unknown;
+  ip: string | null;
+}
+
 /** Los 7 sectores de riego — fijos, no vienen de datos. */
 export const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
 
@@ -195,6 +260,41 @@ export interface RiegoLargoBloque {
   frecuenciaDias: number;
   proximo: string | null;
   diasParaProximo: number | null;
+}
+
+// -------------------------------------------------- comparación plan vs. real
+// Cruza lo planificado (`PlanSemana.horas`) con lo efectivamente regado
+// (registro real — hoy a mano, más adelante también desde el informe .xls del
+// ICC o su API). Ver `backend/src/riego/comparacion.logic.ts` — mismo motor,
+// duplicación deliberada.
+
+export const MARGEN_CUMPLIMIENTO = 0.06; // ±6%
+
+export type EstadoCumplimiento = "ok" | "bajo" | "sobre" | "no_regado" | "sin_plan";
+export type FuenteRegistro = "manual" | "wiseconn" | "icc_pro";
+
+export interface ComparacionCelda {
+  bloqueId: string;
+  fecha: string; // ISO
+  planificado: number; // horas
+  regado: number; // horas
+  fuente: FuenteRegistro | null; // null si no hay ningún registro ese día
+  estado: EstadoCumplimiento;
+}
+
+export interface ResumenBloqueComparacion {
+  bloqueId: string;
+  dias: ComparacionCelda[];
+  planificadoTotal: number;
+  regadoTotal: number;
+  estado: EstadoCumplimiento; // agregado del rango — el peor estado de sus días con plan
+}
+
+export interface ComparacionRiego {
+  desde: string;
+  hasta: string;
+  margen: number;
+  bloques: ResumenBloqueComparacion[];
 }
 
 /**

@@ -1,0 +1,64 @@
+{
+  "fecha": "2026-09-25T14:35:31.659Z",
+  "usuarios": 50,
+  "duracion": 60,
+  "fases": {
+    "logins": {
+      "descripcion": "50 logins simultáneos + 50 cambios de clave simultáneos",
+      "loginP50": 3288,
+      "loginP95": 5253,
+      "loginMax": 5541,
+      "cambioP95": 9687,
+      "tandaCompletaMs": 5544,
+      "errores": 0
+    },
+    "lectura": {
+      "descripcion": "Lectura: 50 conexiones, 60s",
+      "solicitudesTotales": 17926,
+      "solicitudesPorSegundo": 299,
+      "latenciaPromedioMs": 167,
+      "p50": 166,
+      "p90": 272,
+      "p99": 366,
+      "max": 603,
+      "errores": 0,
+      "no2xx": 0,
+      "codigos": {
+        "200": 17926
+      }
+    },
+    "mixto": {
+      "descripcion": "Estrés: 50 conexiones sin pausa, 60s, 20% guardados del plan",
+      "solicitudesTotales": 14328,
+      "solicitudesPorSegundo": 239,
+      "latenciaPromedioMs": 209,
+      "p50": 174,
+      "p90": 421,
+      "p99": 489,
+      "max": 701,
+      "errores": 0,
+      "no2xx": 0,
+      "codigos": {
+        "200": 14328
+      }
+    },
+    "ritmoReal": {
+      "descripcion": "Ritmo real: 50 usuarios × 1 solicitud/s, 60s, 20% guardados",
+      "solicitudesTotales": 3003,
+      "solicitudesPorSegundo": 50,
+      "latenciaPromedioMs": 87,
+      "p50": 73,
+      "p90": 185,
+      "p99": 282,
+      "max": 361,
+      "errores": 0,
+      "no2xx": 0,
+      "codigos": {
+        "200": 3003
+      }
+    }
+  },
+  "conexionesPostgresAlFinal": 6,
+  "memoriaScriptMB": 19,
+  "erroresEnLogApi": 0
+}

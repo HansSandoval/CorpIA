@@ -57,6 +57,15 @@ const a7 = <T>(v: unknown): (T | null)[] => {
   return Array.from({ length: 7 }, (_, i) => arr[i] ?? null);
 };
 
+/** JSON de la columna -> `Record<sector, 7 valores>`; tolera null/forma rara. */
+const horasDisponibles = (v: unknown): Record<string, (number | null)[]> => {
+  const out: Record<string, (number | null)[]> = {};
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    for (const [sector, arr] of Object.entries(v as Record<string, unknown>)) out[sector] = a7<number>(arr);
+  }
+  return out;
+};
+
 @Injectable()
 export class PlanStore {
   private readonly log = new Logger(PlanStore.name);
@@ -121,11 +130,6 @@ export class PlanStore {
   }
 
   private async leerPlanPrisma(campoUuid: string, lunes: string): Promise<PlanGuardado | null> {
-    // OJO: `select` explícito, sin `horasDisponiblesPorSector` — esa columna
-    // es nueva en el schema y todavía no tiene migración aplicada en la base
-    // real. Pedirla (o dejar el `include` implícito de antes, que trae todo)
-    // tira "column does not exist" y rompe el plan semanal entero. Sacar
-    // este comentario (y volver a pedirla) recién cuando exista la columna.
     const header = await this.prisma.planSemana.findUnique({
       where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
       select: {
@@ -135,6 +139,7 @@ export class PlanStore {
         et0: true,
         et0Real: true,
         lluvia: true,
+        horasDisponiblesPorSector: true,
         actualizadoEn: true,
         celdas: { include: { bloque: { select: { codigo: true } } } },
       },
@@ -165,7 +170,7 @@ export class PlanStore {
       riegoLargoDia,
       config: { modo: header.modo as ModoAuto, frecuenciaDias: header.frecuenciaDias },
       anotaciones,
-      horasDisponiblesPorSector: {}, // ídem — sin columna todavía, ver comentario arriba
+      horasDisponiblesPorSector: horasDisponibles(header.horasDisponiblesPorSector),
       actualizadoEn: header.actualizadoEn.toISOString(),
     };
   }
@@ -191,9 +196,6 @@ export class PlanStore {
       }
     }
 
-    // `plan.horasDisponiblesPorSector` no se persiste todavía en Postgres —
-    // falta la migración de la columna (ver `leerPlanPrisma`). Se guarda
-    // igual en el fallback de archivo.
     const bloques = await this.prisma.bloque.findMany({
       where: { campoId: campoUuid },
       select: { id: true, codigo: true },
@@ -210,6 +212,7 @@ export class PlanStore {
         et0: plan.et0,
         et0Real: plan.et0Real,
         lluvia: plan.lluvia,
+        horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
       },
       update: {
         modo: plan.config.modo,
@@ -217,6 +220,7 @@ export class PlanStore {
         et0: plan.et0,
         et0Real: plan.et0Real,
         lluvia: plan.lluvia,
+        horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
       },
     });
 

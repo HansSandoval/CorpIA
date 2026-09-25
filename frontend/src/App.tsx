@@ -1,14 +1,18 @@
 import { useState } from "react";
 import { FONT_IMPORT_URL, FONT_SANS, T } from "@/design/tokens";
 import { CampoProvider, useCampo } from "@/context/CampoProvider";
+import { AuthProvider, useAuth } from "@/context/AuthProvider";
 import { Sidebar, type ModuloId } from "@/layout/Sidebar";
 import { Resumen } from "@/modules/resumen/Resumen";
 import { Planificacion } from "@/modules/planificacion/Planificacion";
 import { RiegoAutomatizado } from "@/modules/riego/RiegoAutomatizado";
 import { EstacionClimatica } from "@/modules/clima/EstacionClimatica";
+import { Usuarios } from "@/modules/usuarios/Usuarios";
+import { CambioObligatorio, Cargando, Login, Restablecer } from "@/modules/auth/PantallasAuth";
 
 function Contenido({ modulo }: { modulo: ModuloId }) {
   const { campoId, cargando } = useCampo();
+  if (modulo === "usuarios") return <Usuarios />;
   if (cargando && !campoId) {
     return <div style={{ padding: 40, fontFamily: FONT_SANS, color: T.muted }}>Cargando…</div>;
   }
@@ -27,20 +31,50 @@ function Contenido({ modulo }: { modulo: ModuloId }) {
 function Layout() {
   const [modulo, setModulo] = useState<ModuloId>("planificacion");
   return (
-    <div style={{ background: T.bg, minHeight: "100vh", fontFamily: FONT_SANS }}>
-      <link rel="stylesheet" href={FONT_IMPORT_URL} />
-      <div style={{ display: "flex" }}>
-        <Sidebar activo={modulo} onNavegar={setModulo} />
-        <Contenido modulo={modulo} />
-      </div>
+    <div style={{ display: "flex" }}>
+      <Sidebar activo={modulo} onNavegar={setModulo} />
+      <Contenido modulo={modulo} />
     </div>
+  );
+}
+
+/** Token de "olvidé mi contraseña" que llega en el enlace del correo. */
+function tokenRestablecer(): string | null {
+  return new URLSearchParams(window.location.search).get("restablecer");
+}
+
+function Puerta() {
+  const { usuario, cargando } = useAuth();
+  const [token, setToken] = useState(tokenRestablecer);
+
+  if (token) {
+    return (
+      <Restablecer
+        token={token}
+        alTerminar={() => {
+          window.history.replaceState(null, "", window.location.pathname);
+          setToken(null);
+        }}
+      />
+    );
+  }
+  if (cargando) return <Cargando />;
+  if (!usuario) return <Login />;
+  if (usuario.debeCambiarPassword) return <CambioObligatorio />;
+  return (
+    <CampoProvider key={usuario.id}>
+      <Layout />
+    </CampoProvider>
   );
 }
 
 export function App() {
   return (
-    <CampoProvider>
-      <Layout />
-    </CampoProvider>
+    <div style={{ background: T.bg, minHeight: "100vh", fontFamily: FONT_SANS }}>
+      <link rel="stylesheet" href={FONT_IMPORT_URL} />
+      <AuthProvider>
+        <Puerta />
+      </AuthProvider>
+    </div>
   );
 }
