@@ -29,6 +29,8 @@ const BASE = `http://localhost:${PUERTO}`;
 const N_USUARIOS = Number(process.env.CARGA_USUARIOS ?? 50);
 const DURACION = Number(process.env.CARGA_SEGUNDOS ?? 60);
 const CAMPO = "la-redonda";
+/** Base a usar: `riego_carga` (se crea) o `riego_volumen` (con `generar-volumen.sql` ya corrido). */
+const BASE_CARGA = process.env.CARGA_DB ?? "riego_carga";
 const ADMIN = "admin-carga@corpia.test";
 
 // ---------------------------------------------------------------- base aparte
@@ -38,9 +40,9 @@ if (!urlBase || urlBase.includes("TU_PASSWORD")) {
   console.error("Falta la contraseña de Postgres en backend/.env (DATABASE_URL).");
   process.exit(1);
 }
-const urlCarga = urlBase.replace(/\/[^/?]+(\?|$)/, "/riego_carga$1");
+const urlCarga = urlBase.replace(/\/[^/?]+(\?|$)/, `/${BASE_CARGA}$1`);
 const entornoDb = { ...process.env, DATABASE_URL: urlCarga, ADMIN_INICIAL_EMAIL: ADMIN, ADMIN_INICIAL_NOMBRE: "Admin Carga" };
-console.log("→ Preparando base riego_carga (migraciones + seed)…");
+console.log(`→ Preparando base ${BASE_CARGA} (migraciones + seed)…`);
 execSync("npx prisma migrate deploy", { cwd: root, stdio: "inherit", env: entornoDb });
 execSync("npx prisma db seed", { cwd: root, stdio: "inherit", env: entornoDb });
 
@@ -185,18 +187,25 @@ async function prepararUsuarios() {
   return cambios.map((c, i) => ({ cookie: c.cookie, rol: i % 10 === 0 ? "auditor" : "editor", i }));
 }
 
-const LECTURAS = [
-  `/campos/${CAMPO}/bloques`,
-  `/campos/${CAMPO}/planificacion/semana?lunes=2026-09-21`,
-  `/campos/${CAMPO}/planificacion/semana?lunes=2026-09-28`,
-  `/campos/${CAMPO}/riego/registro?desde=2026-07-01&hasta=2026-07-31`,
-  `/campos/${CAMPO}/riego/comparacion?desde=2026-09-21&hasta=2026-09-27`,
-  `/campos/${CAMPO}/riego/largo`,
-  `/campos/${CAMPO}/clima/diario?desde=2026-08-01&hasta=2026-09-30`,
-  `/campos/${CAMPO}/resumen`,
-  `/campos/${CAMPO}/programa-diario?fecha=2026-09-25`,
+let CAMPOS = [CAMPO];
+const hoyIso = new Date().toISOString().slice(0, 10);
+const menos = (dias) => new Date(Date.now() - dias * 864e5).toISOString().slice(0, 10);
+/** Lo que pide cada pantalla al abrirse (como lo hace el frontend). */
+const lecturas = (c) => [
+  `/campos/${c}/bloques`,
+  `/campos/${c}/planificacion/semana?lunes=2026-09-21`,
+  `/campos/${c}/planificacion/semana?lunes=2026-09-28`,
+  `/campos/${c}/riego/meses`,
+  `/campos/${c}/riego/registro?desde=2026-07-01&hasta=2026-07-31`,
+  `/campos/${c}/riego/mensual?anio=2026`,
+  `/campos/${c}/riego/comparacion?desde=2026-09-21&hasta=2026-09-27`,
+  `/campos/${c}/riego/largo`,
+  `/campos/${c}/clima/diario?desde=${menos(183)}&hasta=${hoyIso}`,
+  `/campos/${c}/resumen`,
+  `/campos/${c}/programa-diario?fecha=2026-09-25`,
   `/auth/me`,
 ];
+const N_LECTURAS = 12;
 
 function correr(nombre, sesiones, pctEscritura, ritmoTotal) {
   let k = 0;
@@ -224,7 +233,18 @@ function correr(nombre, sesiones, pctEscritura, ritmoTotal) {
                 };
               }
               const s = sesiones[n % sesiones.length];
-              return { ...req, method: "GET", path: LECTURAS[n % LECTURAS.length], headers: { cookie: s.cookie } };
+              const campo = CAMPOS[Math.floor(n / N_LECTURAS) % CAMPOS.length];
+              // 1 de cada 25: el plan automático (calcula, no guarda; usa "último riego previo").
+              if (n % 25 === 7) {
+                return {
+                  ...req,
+                  method: "POST",
+                  path: `/campos/${campo}/planificacion/semana/auto`,
+                  headers: { "content-type": "application/json", "x-corpia": "1", cookie: s.cookie },
+                  body: JSON.stringify({ lunes: "2026-09-28", modo: "historico" }),
+                };
+              }
+              return { ...req, method: "GET", path: lecturas(campo)[n % N_LECTURAS], headers: { cookie: s.cookie } };
             },
           },
         ],
@@ -267,6 +287,9 @@ async function conexionesPg() {
 try {
   await esperarApi();
   const sesiones = await prepararUsuarios();
+  CAMPOS = ((await llamar("GET", "/campos", { cookie: sesiones[1].cookie })).json ?? []).map((c) => c.id);
+  resultados.campos = CAMPOS.length;
+  console.log(`Campos en la base: ${CAMPOS.length}`);
   const memAntes = process.memoryUsage().rss;
   resultados.fases.lectura = await correr(`Lectura: ${N_USUARIOS} conexiones, ${DURACION}s`, sesiones, 0);
   resultados.fases.mixto = await correr(`Estrés: ${N_USUARIOS} conexiones sin pausa, ${DURACION}s, 20% guardados del plan`, sesiones, 20);

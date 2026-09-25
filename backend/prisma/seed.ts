@@ -48,6 +48,7 @@ interface Data {
   eto_historico_mensual: Record<string, number | string | null>[]; // { mes, "2016".."2025", promedio }
   clima_diario: { et0: Record<string, number | null>; preci: Record<string, number | null> };
   registro_diario: Record<string, Record<string, number>>;
+  riego_largo: Record<string, { ultimo: string | null; horas: number | null }>;
 }
 
 async function main() {
@@ -56,6 +57,11 @@ async function main() {
   ) as Data;
 
   console.log(`Seed de ${data.meta.fundo}…`);
+
+  // El JSON no pasa por el typecheck: un Excel re-extraído con un script viejo
+  // puede venir sin caudal y romper la ventana de caudal del programa diario.
+  const sinCaudal = data.bloques.filter((b) => typeof b.caudal_lts_seg !== "number").map((b) => b.codigo);
+  if (sinCaudal.length) throw new Error(`seed-data.json: bloques sin caudal_lts_seg: ${sinCaudal.join(", ")}`);
 
   const codigo = data.meta.fundo
     .toLowerCase()
@@ -76,13 +82,17 @@ async function main() {
   const plantillaIdPorClave: Record<string, string> = {};
   for (const [clave, p] of Object.entries(data.plantillas)) {
     const nombre = p.nombre || clave;
-    const existente = await prisma.plantillaRiego.findFirst({ where: { campoId: campo.id, nombre } });
-    const pl = existente ?? (await prisma.plantillaRiego.create({ data: { campoId: campo.id, nombre } }));
+    const pl = await prisma.plantillaRiego.upsert({
+      where: { campoId_clave: { campoId: campo.id, clave } },
+      create: { campoId: campo.id, clave, nombre },
+      update: { nombre },
+    });
     for (const m of p.meses.filter((m) => mesNum(m.mes))) {
       const valores = {
         estadoFenologico: m.estado_fenologico,
         pctReposicion: m.pct_reposicion ?? 0,
         mmRiegoBase: m.mm_riego_ha ?? 5.34,
+        riegosLargos: m.riegos_largos || null,
         observaciones: m.observaciones || null,
       };
       await prisma.plantillaRiegoMes.upsert({
@@ -116,6 +126,9 @@ async function main() {
     // referencian (FK con cascade) sobreviven a re-sembrar.
     const datosExcel = {
       plantillaRiegoId: plantillaId,
+      sector: b.sector,
+      orientacion: b.orientacion === "O" ? "O" : "P",
+      horasNormales: b.horas_normales,
       especie: b.especie,
       variedad: b.variedad,
       anioPlantacion: b.anio_plantacion,
@@ -156,6 +169,16 @@ async function main() {
           fuente: "manual" as const,
         })),
         skipDuplicates: true,
+      });
+    }
+
+    // Último riego largo del Excel: se marca en el registro de ese día (de ahí
+    // lo calcula la app: el riego largo más reciente de cada bloque).
+    const largo = data.riego_largo[b.codigo];
+    if (largo?.ultimo) {
+      await prisma.registroRiego.updateMany({
+        where: { bloqueId: bloque.id, fecha: new Date(largo.ultimo) },
+        data: { esRiegoLargo: true },
       });
     }
   }

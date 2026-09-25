@@ -1,13 +1,11 @@
 import { Global, Module } from "@nestjs/common";
-import { DatosService } from "./datos.service";
+import { FUENTE_DATOS } from "./fuente-datos";
+import { FuentePostgres } from "./fuente-postgres";
 
-/**
- * Global para que cualquier módulo lo inyecte sin re-importarlo. Es andamiaje de
- * Fase 1 — desaparece cuando los repositorios lean de Prisma.
- */
+/** Global: la fuente de datos de riego (Postgres). Los tests la reemplazan por `FuenteExcel`. */
 @Global()
 @Module({
-  providers: [DatosService],
-  exports: [DatosService],
+  providers: [{ provide: FUENTE_DATOS, useClass: FuentePostgres }],
+  exports: [FUENTE_DATOS],
 })
 export class DatosModule {}

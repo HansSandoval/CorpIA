@@ -4,6 +4,8 @@ import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { configurarApp } from "../src/configurar-app";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { FUENTE_DATOS } from "../src/datos/fuente-datos";
+import { FuenteExcel } from "../src/datos/fuente-excel";
 import * as bcrypt from "bcrypt";
 import { PrismaFalso } from "./prisma-falso";
 
@@ -36,6 +38,8 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(db)
+      .overrideProvider(FUENTE_DATOS)
+      .useValue(new FuenteExcel())
       .compile();
     app = configurarApp(moduleRef.createNestApplication());
     await app.init();

@@ -32,6 +32,7 @@ import type {
   CaudalimetroMes,
   ClimaDia,
   ComparacionRiego,
+  MesRegistro,
   EtoHistorico,
   EtoHistoricoInput,
   EtoHistoricoMes,
@@ -173,6 +174,21 @@ export function mockRegistroDiario(desde?: string, hasta?: string): RegistroDia[
     }
   }
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.bloqueId.localeCompare(b.bloqueId));
+}
+
+export function mockRegistroMeses(): MesRegistro[] {
+  const porMes = new Map<string, { bloques: Set<string>; horas: number }>();
+  for (const [b, serie] of Object.entries(EXCEL.registro_diario)) {
+    for (const [f, h] of Object.entries(serie)) {
+      const e = porMes.get(f.slice(0, 7)) ?? { bloques: new Set<string>(), horas: 0 };
+      if (h > 0) e.bloques.add(b);
+      e.horas += h;
+      porMes.set(f.slice(0, 7), e);
+    }
+  }
+  return [...porMes.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([anioMes, e]) => ({ anioMes, bloquesConRiego: e.bloques.size, horas: Math.round(e.horas * 100) / 100 }));
 }
 
 export function mockRegistroMensual(anio?: number): RegistroMes[] {

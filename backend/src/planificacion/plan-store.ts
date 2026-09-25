@@ -13,7 +13,7 @@ import { ConflictException, Injectable, Logger } from "@nestjs/common";
 import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
-import type { RiegoLargoOverrideValor } from "../datos/mappers";
+import type { RiegoLargoOverrideValor } from "../datos/calculos";
 import type {
   AnotacionCelda,
   ColorCelda,

@@ -1,15 +1,8 @@
-import { Injectable, Logger } from "@nestjs/common";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 /**
- * Fuente de datos TEMPORAL de Fase 1: la foto del Excel
- * `Registro Riegos - 2026.xlsx` (`prisma/seed-data.json`), generada por
- * `referencia/extraccion/extraer_excel.py`.
- *
- * Cuando Postgres esté poblado (ver `prisma/seed.ts`), cada `*.repository.ts`
- * pasa a leer de Prisma y este servicio se retira. Los `*.service.ts` no
- * cambian: hoy llaman acá, mañana llaman al repositorio.
+ * Forma de la foto del Excel `Registro Riegos - 2026.xlsx` (`prisma/seed-data.json`,
+ * generada por `referencia/extraccion/extraer_excel.py`). La usan el seed y
+ * `FuenteExcel` (tests). La app en ejecución lee todo de Postgres (`FuentePostgres`).
  */
 
 export interface ExcelBloque {
@@ -68,27 +61,3 @@ export const MES_NUM: Record<string, number> = {
 export const NUM_MES: Record<number, string> = Object.fromEntries(
   Object.entries(MES_NUM).map(([k, v]) => [v, k]),
 );
-
-@Injectable()
-export class DatosService {
-  private readonly data: ExcelData;
-
-  constructor() {
-    const path = join(__dirname, "..", "..", "prisma", "seed-data.json");
-    this.data = JSON.parse(readFileSync(path, "utf-8")) as ExcelData;
-    // El JSON no pasa por el typecheck: si se re-extrajo el Excel con un script
-    // viejo, `caudal_lts_seg` falta y la ventana de caudal del programa diario
-    // se rompe en silencio. Mejor fallar al arrancar.
-    const sinCaudal = this.data.bloques.filter((b) => typeof b.caudal_lts_seg !== "number").map((b) => b.codigo);
-    if (sinCaudal.length) {
-      throw new Error(`seed-data.json: ${sinCaudal.length} bloques sin caudal_lts_seg (${sinCaudal.slice(0, 5).join(", ")}…)`);
-    }
-    new Logger("DatosService").log(
-      `Excel cargado: ${this.data.bloques.length} bloques, generado ${this.data.meta.generado}`,
-    );
-  }
-
-  get excel(): ExcelData {
-    return this.data;
-  }
-}

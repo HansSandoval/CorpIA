@@ -29,7 +29,7 @@ Funcionamiento actual, solidez de la base de datos y capacidad para 300 usuarios
 - El seed ya no borra datos (antes borraba bloques en cada arranque de Docker y, por cascada, la planificación).
 
 ### Debilidades que quedan (por prioridad)
-1. **Las lecturas de referencia no salen de Postgres.** Bloques, plantillas, ETo histórico, registro de riego y clima se leen de `prisma/seed-data.json` en memoria (`DatosService`). Postgres guarda lo que edita el usuario (planes, programas, overrides, usuarios, auditoría). Consecuencias: no se puede agregar un segundo campo ni editar un bloque sin tocar ese JSON, y el riego real que llegue de ICC PRO a `registro_riego` hoy solo se ve en «Cumplimiento del plan», no en la matriz de horas regadas. **Es el cambio estructural pendiente más importante** antes de sumar campos o integrar ICC PRO.
+1. ~~Las lecturas de referencia no salen de Postgres.~~ **Resuelto el 26-09** (ver sección 6): toda lectura sale de Postgres.
 2. Crecimiento de `auditoria`: con 50 usuarios guardando ~1 escritura/5 s en horario laboral son ~100 mil filas/mes. Soportable años con el índice por fecha, pero conviene una purga o partición por mes pasados 2 años.
 3. Pool de conexiones: Prisma usa por defecto `núcleos×2+1` (9 en esta máquina). Para producción fijar `?connection_limit=20` en `DATABASE_URL`.
 4. Respaldos: no hay ninguno configurado. Necesario antes de producción (`pg_dump` diario + retención 30 días, ver RNF10).
@@ -71,6 +71,48 @@ Lectura de los resultados:
 - **Accesos simultáneos.** El login es lento a propósito: bcrypt con costo 12 tarda unos 250 ms de CPU por clave. Por eso 50 logins en el mismo segundo tardan ~5,5 s, 0,5 s por encima de la meta de 5 s del RNF02 en este equipo compartido. Un login aislado toma ~0,3 s. Si se quiere cumplir la meta en ráfaga: servidor dedicado con más núcleos, o bajar a costo 11 (la mitad del tiempo, sigue dentro de lo recomendado por OWASP).
 - **Cambio de clave.** Se corrigió durante la prueba: hacía 3 operaciones bcrypt y ahora hace 2, y el p95 bajó de 17,6 s a 9,7 s. 50 cambios de clave simultáneos solo ocurrirían si se crean 50 cuentas y todas entran a la vez.
 - Script reproducible: `cd backend && npm run build && npm run carga`. Resultados crudos en `docs/prueba-carga-resultados.json`.
+
+## 6. Migración de lecturas a Postgres y prueba con volumen (26-09-2026)
+
+### Qué cambió
+- Toda lectura sale de Postgres (`FuentePostgres`): bloques, plantillas, ETo, ayuda, clima, registro diario/mensual, riego largo, caudalímetro. El JSON del Excel queda solo para el seed y para los tests (`FuenteExcel`).
+- Migración `20260926000000`: `bloques.sector/orientacion/horas_normales` (con CHECK), `plantillas_riego.clave` (única por campo), `plantilla_riego_meses.riegos_largos`. El seed marca el último riego largo de cada bloque en `registro_riego.es_riego_largo`.
+- Migración `20260926100000`: tabla `registro_riego_mes` (resumen mensual por bloque) **mantenida por trigger** sobre `registro_riego`; verificada exacta tras insert/update/delete. Totales mensuales, temporada e índice de meses la leen en vez de sumar días.
+- Series de tiempo siempre por rango: sin fechas = temporada actual; más de 400 días → 400; la comparación plan vs. real admite hasta 3 meses. El frontend pide el registro mes a mes (índice `GET /riego/meses`) y el clima de los últimos 6 meses.
+- Paridad verificada con `npx ts-node scripts/paridad-fuentes.ts`: Postgres devuelve exactamente lo mismo que el Excel en 46 bloques y 53 semanas. Dos diferencias deliberadas: el promedio de ETo usa los años elegidos en la app (2022–2025) y no los fijos del Excel; y el «acumulado de temporada» del Resumen suma la temporada mayo→abril del mes elegido (antes sumaba todo lo cargado).
+- Las 4 migraciones se aplicaron a `riego` tras ensayarlas en una copia; datos intactos (32 semanas, 5.455 celdas, 2 programas, 5.112 registros).
+
+### Prueba con volumen
+Base aparte `riego_volumen` (`scripts/generar-volumen.sql`): 20 campos, 920 bloques, 10 temporadas.
+
+| Tabla | Filas |
+|---|---|
+| registro_riego | 1,54 M |
+| plan_bloque_dia | 1,50 M |
+| programa_diario_bloque | 1,02 M |
+| auditoria | 2,00 M |
+| clima_diario | 76 mil |
+
+El volumen destapó consultas que recorrían la tabla entera y se corrigieron:
+
+| Consulta | Antes | Después | Arreglo |
+|---|---|---|---|
+| Último riego antes de una fecha (plan automático) | 346 ms | 0,6 ms | `LATERAL` por bloque sobre el índice (bloque, fecha) |
+| Último riego largo por bloque | 143 ms | 0,7 ms | ídem |
+| Índice de meses con riego | 283 ms | 10 ms | tabla resumen + lectura por clave |
+| Totales mensuales | 106 ms | 2,8 ms | tabla resumen + casteo `::smallint` para usar la clave del caudalímetro |
+| `GET /resumen` | 219 ms | 24 ms | caudalímetro solo de la temporada |
+| `GET /planificacion/semana` | 17 ms | 11 ms | consultas en paralelo + ETo en caché (se invalida al editar) |
+
+Carga con 50 usuarios sobre esa base:
+
+| Fase | Ritmo | p50 | p90 | p99 | Errores |
+|---|---|---|---|---|---|
+| Ritmo real (50 × 1 solicitud/s, 20 % guardados, incluye plan automático) | 50/s | 98 ms | 251 ms | 482 ms | 0 |
+| Lectura sin pausa, rotando los 20 campos | 163/s | 280 ms | 514 ms | 859 ms | 0 |
+| Estrés sin pausa, 20 % guardados | 146/s | 284 ms | 577 ms | 752 ms | 0 |
+
+Conclusión: con ~6 M de filas y 20 campos el uso real sigue dentro de la meta (p95 < 500 ms) y sin errores. La latencia ya no depende del tamaño del historial ni de cuántos campos haya, sino de la CPU del proceso Node. Si la meta se aprieta, el paso siguiente es levantar más instancias de la API.
 
 ## 5. Antes de desplegar (checklist)
 

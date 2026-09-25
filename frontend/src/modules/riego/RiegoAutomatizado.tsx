@@ -60,8 +60,9 @@ const RESUMEN_ESTADOS: { estado: EstadoCumplimiento; label: string }[] = [
 
 export function RiegoAutomatizado() {
   const { campoId, bloques } = useCampo();
-  const registroQ = useAsync(() => api.registroDiario(campoId), [campoId]);
-  const mensualQ = useAsync(() => api.registroMensual(campoId), [campoId]);
+  // Primero el índice de meses (liviano); el detalle se pide solo del mes elegido,
+  // así la pantalla no se pone más lenta a medida que crece el historial.
+  const mesesQ = useAsync(() => api.registroMeses(campoId), [campoId]);
   const [mes, setMes] = useState<string>("");
   const [semana, setSemana] = useState<Semana>(() => semanaDe(isoHoy()));
   const comparacionQ = useAsync(
@@ -69,19 +70,24 @@ export function RiegoAutomatizado() {
     [campoId, semana.lunes],
   );
 
-  const meses = useMemo(
-    () => [...new Set((registroQ.data ?? []).map((r) => r.fecha.slice(0, 7)))].sort(),
-    [registroQ.data],
-  );
-  // por defecto: último mes con actividad real
+  const meses = useMemo(() => (mesesQ.data ?? []).map((m) => m.anioMes), [mesesQ.data]);
+  // por defecto: último mes con actividad real (más de 4 bloques regados)
   const mesActivo = useMemo(() => {
     if (mes) return mes;
-    const m = mensualQ.data ?? [];
-    const conDatos = [...meses]
-      .reverse()
-      .find((am) => m.filter((x) => x.anioMes === am && x.horas > 0).length > 4);
-    return conDatos ?? meses[meses.length - 1] ?? "";
-  }, [mes, meses, mensualQ.data]);
+    const conDatos = [...(mesesQ.data ?? [])].reverse().find((m) => m.bloquesConRiego > 4);
+    return conDatos?.anioMes ?? meses[meses.length - 1] ?? "";
+  }, [mes, meses, mesesQ.data]);
+
+  const registroQ = useAsync(() => {
+    if (!mesActivo) return Promise.resolve([]);
+    const [y, mn] = mesActivo.split("-").map(Number);
+    const fin = `${mesActivo}-${String(new Date(y, mn, 0).getDate()).padStart(2, "0")}`;
+    return api.registroDiario(campoId, `${mesActivo}-01`, fin);
+  }, [campoId, mesActivo]);
+  const mensualQ = useAsync(
+    () => (mesActivo ? api.registroMensual(campoId, Number(mesActivo.slice(0, 4))) : Promise.resolve([])),
+    [campoId, mesActivo.slice(0, 4)],
+  );
 
   const { dias, celda } = useMemo(() => {
     if (!mesActivo) return { dias: [] as number[], celda: new Map<string, number>() };
@@ -100,7 +106,7 @@ export function RiegoAutomatizado() {
     [mensualQ.data, mesActivo],
   );
 
-  const cargando = registroQ.loading || mensualQ.loading;
+  const cargando = mesesQ.loading || registroQ.loading || mensualQ.loading;
 
   const porBloque = useMemo(
     () => new Map((comparacionQ.data?.bloques ?? []).map((b) => [b.bloqueId, b])),

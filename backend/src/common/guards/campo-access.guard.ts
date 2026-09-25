@@ -1,7 +1,6 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { DatosService } from "../../datos/datos.service";
-import { campos } from "../../datos/mappers";
+import { FUENTE_DATOS, type FuenteDatos } from "../../datos/fuente-datos";
 import {
   MENSAJE_DEBE_CAMBIAR,
   SOLO_CALCULO,
@@ -30,7 +29,7 @@ const METODOS_LECTURA = new Set(["GET", "HEAD", "OPTIONS"]);
 @Injectable()
 export class CampoAccessGuard implements CanActivate {
   constructor(
-    private readonly datos: DatosService,
+    @Inject(FUENTE_DATOS) private readonly fuente: FuenteDatos,
     private readonly sesion: SesionResolver,
     private readonly reflector: Reflector,
   ) {}
@@ -41,7 +40,7 @@ export class CampoAccessGuard implements CanActivate {
     if (usuario.debeCambiarPassword) throw new ForbiddenException(MENSAJE_DEBE_CAMBIAR);
 
     const campoId = req.params.campoId as string;
-    if (!campos(this.datos.excel).some((c) => c.id === campoId)) {
+    if (!(await this.fuente.campos()).some((c) => c.id === campoId)) {
       throw new NotFoundException(`Campo ${campoId} no existe`);
     }
 

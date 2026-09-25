@@ -1,10 +1,10 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
-import { DatosService } from "../datos/datos.service";
-import * as m from "../datos/mappers";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { FUENTE_DATOS, type FuenteDatos } from "../datos/fuente-datos";
+import * as c from "../datos/calculos";
 import { generarPlanAuto, type BloqueAuto } from "./plan-auto.logic";
 import { PlanStore, type PlanGuardado } from "./plan-store";
 import { SECTORES } from "../contracts";
-import { diasEntre, sumarDias } from "../lib/fecha";
+import { diasEntre, diasSemana, hoyLocal, lunesDe, sumarDias } from "../lib/fecha";
 import type {
   AutoPlanRequest,
   AutoPlanResultado,
@@ -15,6 +15,7 @@ import type {
   PlanSemana,
   PlanSemanaInput,
   ResumenCampo,
+  RiegoLargoBloque,
   SemanaDatos,
 } from "../contracts";
 
@@ -31,29 +32,59 @@ const CONFIG_DEFECTO = { modo: "historico" as const, frecuenciaDias: 2 };
 @Injectable()
 export class PlanificacionService {
   constructor(
-    private readonly datos: DatosService,
+    @Inject(FUENTE_DATOS) private readonly fuente: FuenteDatos,
     private readonly store: PlanStore,
   ) {}
 
-  /** Punto de partida crudo de la semana (compat: lo usaba el frontend viejo). */
-  semana(_campoId: string, lunes: string): SemanaDatos {
-    return m.semanaDatos(this.datos.excel, lunes);
+  /** Punto de partida de la semana: ETo teórico/real, lluvia y riego real registrado. */
+  async semana(campoId: string, lunesRaw: string): Promise<SemanaDatos> {
+    const dias = diasSemana(lunesDe(lunesRaw));
+    const [bloques, clima, registro, eto] = await Promise.all([
+      this.fuente.bloques(campoId),
+      this.fuente.clima(campoId, dias[0], dias[6]),
+      this.fuente.registroDiario(campoId, dias[0], dias[6]),
+      this.fuente.etoHistorico(campoId),
+    ]);
+    return c.semanaDatos(dias[0], bloques, clima, registro, eto);
   }
 
-  resumen(campoId: string, anioMes?: string): ResumenCampo {
-    return { ...m.resumen(this.datos.excel, anioMes), campoId };
+  /** Indicadores del mes (o el último con riego) y acumulado de su temporada (mayo→abril). */
+  async resumen(campoId: string, anioMes?: string): Promise<ResumenCampo> {
+    const meses = await this.fuente.mesesConRegistro(campoId);
+    const mes = anioMes ?? meses[meses.length - 1]?.anioMes ?? hoyLocal().slice(0, 7);
+    const { desde, hasta } = c.temporadaDe(`${mes}-01`);
+    const [mensual, bloques, plantillas, eto, caudal, ultimosLargos] = await Promise.all([
+      this.fuente.registroMensual(campoId, desde, hasta),
+      this.fuente.bloques(campoId),
+      this.fuente.plantillas(campoId),
+      this.fuente.etoHistorico(campoId),
+      // Solo los dos años calendario que toca la temporada (mayo→abril), no todo el historial.
+      Promise.all([Number(desde.slice(0, 4)), Number(hasta.slice(0, 4))].map((a) => this.fuente.caudalimetro(campoId, a))).then(
+        (partes) => partes.flat(),
+      ),
+      this.fuente.ultimosRiegosLargos(campoId),
+    ]);
+    const caudalimetro = caudal.filter((x) => {
+      const am = `${x.anio}-${String(x.mes).padStart(2, "0")}`;
+      return am >= desde.slice(0, 7) && am <= hasta.slice(0, 7);
+    });
+    return c.resumen({ campoId, anioMes: mes, mensual, bloques, plantillas, eto, caudalimetro, ultimosLargos });
   }
 
   // ------------------------------------------------------------- plan semana
 
   async planSemana(campoId: string, lunesRaw: string): Promise<PlanSemana> {
-    const x = this.datos.excel;
-    const prefill = m.semanaDatos(x, lunesRaw);
-    const { lunes, dias } = prefill;
-    const ids = m.bloques(x, campoId).map((b) => b.id);
-    const guardado = await this.store.leerPlan(campoId, lunes);
-
-    const largoResuelto = await this.riegoLargoResuelto(campoId);
+    // Consultas independientes en paralelo: es la ruta más usada (la grilla pide
+    // varias semanas y cada autoguardado devuelve la semana recalculada).
+    const lunes = lunesDe(lunesRaw);
+    const [prefill, bloques, guardado, largoResuelto] = await Promise.all([
+      this.semana(campoId, lunes),
+      this.fuente.bloques(campoId),
+      this.store.leerPlan(campoId, lunes),
+      this.riegoLargoResuelto(campoId),
+    ]);
+    const { dias } = prefill;
+    const ids = bloques.map((b) => b.id);
     const marcaLargo = this.riegoLargoDiaSemana(largoResuelto, dias);
 
     if (guardado) {
@@ -91,13 +122,13 @@ export class PlanificacionService {
   }
 
   async guardarPlan(campoId: string, input: PlanSemanaInput): Promise<PlanSemana> {
-    this.validarBloquesDelCampo(campoId, [
+    await this.validarBloquesDelCampo(campoId, [
       ...Object.keys(input.horas),
       ...Object.keys(input.origen),
       ...Object.keys(input.riegoLargoDia),
     ]);
     this.validarSectores(Object.keys(input.horasDisponiblesPorSector ?? {}));
-    const lunes = m.semanaDatos(this.datos.excel, input.lunes).lunes;
+    const lunes = lunesDe(input.lunes);
     const plan: PlanGuardado = {
       et0: input.et0,
       et0Real: input.et0Real,
@@ -116,9 +147,9 @@ export class PlanificacionService {
   // --------------------------------------------------------------- automático
 
   async auto(campoId: string, req: AutoPlanRequest): Promise<AutoPlanResultado> {
-    const x = this.datos.excel;
-    const { lunes, dias } = m.semanaDatos(x, req.lunes);
-    const bloques = m.bloques(x, campoId);
+    const semana = await this.semana(campoId, req.lunes);
+    const { lunes, dias } = semana;
+    const [bloques, plantillas] = await Promise.all([this.fuente.bloques(campoId), this.fuente.plantillas(campoId)]);
 
     // Estado actual: lo que manda el frontend; si no, lo guardado; si no, el
     // punto de partida (registro real de la semana).
@@ -130,7 +161,7 @@ export class PlanificacionService {
         horasActuales = guardado.horas;
         origenActual = guardado.origen;
       } else {
-        horasActuales = m.semanaDatos(x, lunes).horas;
+        horasActuales = semana.horas;
       }
     }
 
@@ -138,7 +169,7 @@ export class PlanificacionService {
 
     // Ancla: último riego real + último riego planificado la semana anterior
     // (así planificar semana tras semana encadena la frecuencia).
-    const ultimoRiego = m.ultimoRiegoPrevio(x, lunes);
+    const ultimoRiego = await this.fuente.ultimoRiegoPrevio(campoId, lunes);
     const prev = await this.store.leerPlan(campoId, sumarDias(lunes, -7));
     if (prev) {
       const prevDias = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, -7 + i));
@@ -169,8 +200,8 @@ export class PlanificacionService {
       modo: req.modo,
       frecuenciaDias: req.frecuenciaDias ?? 2,
       bloques: bloquesAuto,
-      pctReposicion: m.pctReposicionPorZona(x),
-      etoDia: (iso) => m.etoDiaRef(eto, iso),
+      pctReposicion: c.pctReposicionPorZona(plantillas),
+      etoDia: (iso) => c.etoDiaRef(eto, iso),
       ultimoRiego,
       riegoLargo: this.riegoLargoMap(largoResuelto),
       horasActuales: horasActuales ?? {},
@@ -183,9 +214,9 @@ export class PlanificacionService {
 
   // ------------------------------------------------------------ ETo histórico
 
-  async etoHistorico(campoId: string): Promise<EtoHistorico> {
-    const ov = await this.store.leerEto(campoId);
-    return m.etoHistoricoEditable(this.datos.excel, ov.valores, ov.aniosPromedio);
+  /** Postgres: la tabla `eto_historico_anual` ES el histórico (las ediciones se escriben ahí mismo). */
+  etoHistorico(campoId: string): Promise<EtoHistorico> {
+    return this.fuente.etoHistorico(campoId);
   }
 
   async guardarEtoHistorico(campoId: string, input: EtoHistoricoInput): Promise<EtoHistorico> {
@@ -197,14 +228,15 @@ export class PlanificacionService {
     }
     if (input.aniosPromedio) ov.aniosPromedio = [...input.aniosPromedio].sort((a, b) => a - b);
     await this.store.guardarEto(campoId, ov);
+    this.fuente.invalidar?.(campoId);
     return this.etoHistorico(campoId);
   }
 
   // --------------------------------------------------------- ayuda contextual
 
   async ayuda(campoId: string, mes?: number): Promise<AyudaContextual[]> {
-    const ov = await this.store.leerAyuda(campoId);
-    return m.ayudaContextual(this.datos.excel, ov.textos, mes);
+    const [base, ov] = await Promise.all([this.fuente.ayudaBase(campoId), this.store.leerAyuda(campoId)]);
+    return c.ayudaContextual(base, ov.textos, mes);
   }
 
   async guardarAyuda(campoId: string, items: AyudaContextual[]): Promise<AyudaContextual[]> {
@@ -216,26 +248,30 @@ export class PlanificacionService {
 
   // ------------------------------------------------------------- caudalímetro
 
-  caudalimetro(_campoId: string, anio?: number): CaudalimetroMes[] {
-    return m.caudalimetro(this.datos.excel, anio);
+  caudalimetro(campoId: string, anio?: number): Promise<CaudalimetroMes[]> {
+    return this.fuente.caudalimetro(campoId, anio);
   }
 
   // ------------------------------------------------------------------ helpers
 
   /** Riego largo por bloque, con el override manual (§ Q proximo) ya aplicado. */
   private async riegoLargoResuelto(campoId: string) {
-    const overrides = await this.store.leerRiegoLargo(campoId);
-    return m.riegoLargo(this.datos.excel, overrides);
+    const [bloques, ultimos, overrides] = await Promise.all([
+      this.fuente.bloques(campoId),
+      this.fuente.ultimosRiegosLargos(campoId),
+      this.store.leerRiegoLargo(campoId),
+    ]);
+    return c.riegoLargo(bloques.map((b) => b.codigo), ultimos, overrides);
   }
 
-  private riegoLargoMap(lista: ReturnType<typeof m.riegoLargo>) {
+  private riegoLargoMap(lista: RiegoLargoBloque[]) {
     const out: Record<string, { proximo: string | null; horas: number | null }> = {};
     for (const r of lista) out[r.bloqueId] = { proximo: r.proximo, horas: r.horas };
     return out;
   }
 
   private riegoLargoDiaSemana(
-    lista: ReturnType<typeof m.riegoLargo>,
+    lista: RiegoLargoBloque[],
     dias: string[],
   ): Record<string, number | null> {
     const [lunes, domingo] = [dias[0], dias[6]];
@@ -253,8 +289,8 @@ export class PlanificacionService {
    * `PlanStore.guardarPlanPrisma`, ver su comentario): se rechaza acá, antes
    * de llegar al store, con un 400 explícito.
    */
-  private validarBloquesDelCampo(campoId: string, codigos: string[]): void {
-    const validos = new Set(m.bloques(this.datos.excel, campoId).map((b) => b.codigo));
+  private async validarBloquesDelCampo(campoId: string, codigos: string[]): Promise<void> {
+    const validos = new Set((await this.fuente.bloques(campoId)).map((b) => b.codigo));
     const invalidos = [...new Set(codigos)].filter((c) => !validos.has(c));
     if (invalidos.length) {
       throw new BadRequestException(

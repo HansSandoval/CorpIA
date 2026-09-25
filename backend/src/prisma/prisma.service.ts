@@ -2,12 +2,10 @@ import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 
 /**
- * Cliente Prisma. Hoy solo se usa desde `prisma/seed.ts`; los servicios todavía
- * leen del Excel vía `DatosService`. Cuando cada `*.repository.ts` migre a
- * Prisma, se inyecta acá.
- *
- * La conexión se intenta en segundo plano para no bloquear el arranque cuando
- * Postgres no está corriendo (Fase 1 funciona sin base).
+ * Cliente Prisma. Postgres es la fuente de todos los datos (riego, usuarios,
+ * planes). La conexión se intenta en segundo plano: si la base no está, la API
+ * arranca igual pero las rutas de datos responden error hasta que vuelva.
+ * Para producción, fijar el tamaño del pool en DATABASE_URL (`?connection_limit=20`).
  */
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
@@ -17,9 +15,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     this.$connect()
       .then(() => this.log.log("Conectado a Postgres"))
       .catch(() =>
-        this.log.warn(
-          "Sin conexión a Postgres — Fase 1 funciona igual (datos del Excel). Corre `npm run db:up` para la base.",
-        ),
+        this.log.error("Sin conexión a Postgres: revisa DATABASE_URL. La app no puede servir datos sin la base."),
       );
   }
 }

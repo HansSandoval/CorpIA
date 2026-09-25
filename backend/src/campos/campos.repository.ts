@@ -1,31 +1,25 @@
-import { Injectable } from "@nestjs/common";
-import { DatosService } from "../datos/datos.service";
-import * as m from "../datos/mappers";
+import { Inject, Injectable } from "@nestjs/common";
+import { FUENTE_DATOS, type FuenteDatos } from "../datos/fuente-datos";
 import type { Bloque, Campo, EtoHistoricoMes, Plantilla } from "../contracts";
 
-/**
- * Acceso a datos de campos/bloques/plantillas.
- *
- * TODO Fase 2: reemplazar el cuerpo de cada método por queries Prisma
- * (`this.prisma.campo.findMany()`, etc.). La firma no cambia.
- */
+/** Acceso a campos, bloques, plantillas y ETo histórico (Postgres vía `FuenteDatos`). */
 @Injectable()
 export class CamposRepository {
-  constructor(private readonly datos: DatosService) {}
+  constructor(@Inject(FUENTE_DATOS) private readonly fuente: FuenteDatos) {}
 
-  listarCampos(): Campo[] {
-    return m.campos(this.datos.excel);
+  listarCampos(): Promise<Campo[]> {
+    return this.fuente.campos();
   }
 
-  listarBloques(campoId: string): Bloque[] {
-    return m.bloques(this.datos.excel, campoId);
+  listarBloques(campoId: string): Promise<Bloque[]> {
+    return this.fuente.bloques(campoId);
   }
 
-  listarPlantillas(campoId: string): Plantilla[] {
-    return m.plantillas(this.datos.excel, campoId);
+  listarPlantillas(campoId: string): Promise<Plantilla[]> {
+    return this.fuente.plantillas(campoId);
   }
 
-  etoHistorico(): EtoHistoricoMes[] {
-    return m.etoHistorico(this.datos.excel);
+  async etoHistorico(campoId: string): Promise<EtoHistoricoMes[]> {
+    return (await this.fuente.etoHistorico(campoId)).meses;
   }
 }

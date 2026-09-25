@@ -14,6 +14,12 @@ export class RiegoController {
     return this.riego.registro(campoId, query.desde, query.hasta);
   }
 
+  /** Meses con riego registrado (índice para navegar el historial). */
+  @Get("meses")
+  meses(@Param("campoId") campoId: string) {
+    return this.riego.meses(campoId);
+  }
+
   @Get("mensual")
   mensual(@Param("campoId") campoId: string, @Query() query: AnioQueryDto) {
     return this.riego.mensual(campoId, query.anio);

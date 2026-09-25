@@ -1,64 +1,68 @@
 {
-  "fecha": "2026-09-25T14:35:31.659Z",
+  "fecha": "2026-09-25T18:12:10.243Z",
   "usuarios": 50,
   "duracion": 60,
   "fases": {
     "logins": {
       "descripcion": "50 logins simultáneos + 50 cambios de clave simultáneos",
-      "loginP50": 3288,
-      "loginP95": 5253,
-      "loginMax": 5541,
-      "cambioP95": 9687,
-      "tandaCompletaMs": 5544,
+      "loginP50": 2938,
+      "loginP95": 5008,
+      "loginMax": 5258,
+      "cambioP95": 9840,
+      "tandaCompletaMs": 5259,
       "errores": 0
     },
     "lectura": {
       "descripcion": "Lectura: 50 conexiones, 60s",
-      "solicitudesTotales": 17926,
-      "solicitudesPorSegundo": 299,
-      "latenciaPromedioMs": 167,
-      "p50": 166,
-      "p90": 272,
-      "p99": 366,
-      "max": 603,
+      "solicitudesTotales": 9763,
+      "solicitudesPorSegundo": 163,
+      "latenciaPromedioMs": 307,
+      "p50": 280,
+      "p90": 514,
+      "p99": 859,
+      "max": 1995,
       "errores": 0,
       "no2xx": 0,
       "codigos": {
-        "200": 17926
+        "200": 9375,
+        "201": 388
       }
     },
     "mixto": {
       "descripcion": "Estrés: 50 conexiones sin pausa, 60s, 20% guardados del plan",
-      "solicitudesTotales": 14328,
-      "solicitudesPorSegundo": 239,
-      "latenciaPromedioMs": 209,
-      "p50": 174,
-      "p90": 421,
-      "p99": 489,
-      "max": 701,
+      "solicitudesTotales": 8780,
+      "solicitudesPorSegundo": 146,
+      "latenciaPromedioMs": 341,
+      "p50": 284,
+      "p90": 577,
+      "p99": 752,
+      "max": 1258,
       "errores": 0,
       "no2xx": 0,
       "codigos": {
-        "200": 14328
+        "200": 8519,
+        "201": 261
       }
     },
     "ritmoReal": {
       "descripcion": "Ritmo real: 50 usuarios × 1 solicitud/s, 60s, 20% guardados",
-      "solicitudesTotales": 3003,
+      "solicitudesTotales": 3010,
       "solicitudesPorSegundo": 50,
-      "latenciaPromedioMs": 87,
-      "p50": 73,
-      "p90": 185,
-      "p99": 282,
-      "max": 361,
+      "latenciaPromedioMs": 120,
+      "p50": 98,
+      "p90": 251,
+      "p99": 482,
+      "max": 714,
       "errores": 0,
       "no2xx": 0,
       "codigos": {
-        "200": 3003
+        "200": 2920,
+        "201": 90
       }
     }
   },
-  "conexionesPostgresAlFinal": 6,
-  "memoriaScriptMB": 19,
+  "campos": 20,
+  "conexionesPostgresAlFinal": 0,
+  "memoriaScriptMB": 34,
   "erroresEnLogApi": 0
 }

@@ -177,6 +177,8 @@ model IntegracionCampo {
 model PlantillaRiego {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   campoId       String   @map("campo_id") @db.Uuid
+  /// ORIENTE | CENTRO | PONIENTE — zona que la app usa para elegir plantilla.
+  clave         String?  @db.VarChar(20)
   nombre        String
   creadoEn      DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
   actualizadoEn DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
@@ -185,6 +187,7 @@ model PlantillaRiego {
   meses   PlantillaRiegoMes[]
   bloques Bloque[]
 
+  @@unique([campoId, clave])
   @@map("plantillas_riego")
 }
 
@@ -196,6 +199,8 @@ model PlantillaRiegoMes {
   pctReposicion    Decimal  @map("pct_reposicion") @db.Decimal(5, 4)
   // Ver ARQUITECTURA §8.2: hoy 5.34 plano por plantilla.
   mmRiegoBase      Decimal  @map("mm_riego_base") @db.Decimal(6, 2)
+  /// Texto de la planilla (ej. "siempre").
+  riegosLargos     String?  @map("riegos_largos")
   observaciones    String?
   actualizadoEn    DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(6)
 
@@ -210,6 +215,12 @@ model Bloque {
   campoId                  String   @map("campo_id") @db.Uuid
   plantillaRiegoId         String?  @map("plantilla_riego_id") @db.Uuid
   codigo                   String
+  /// Sector de riego (600…750): bloques de un mismo sector no riegan a la vez.
+  sector                   String   @db.VarChar(10)
+  /// "O" (oriente) o "P" (poniente): define la zona de su plantilla.
+  orientacion              String   @db.Char(1)
+  /// Duración de un riego estándar (h). mm por riego = precipitación × horas normales.
+  horasNormales            Decimal? @map("horas_normales") @db.Decimal(4, 2)
   especie                  String?
   variedad                 String?
   anioPlantacion           Int?     @map("anio_plantacion") @db.SmallInt
@@ -231,6 +242,7 @@ model Bloque {
   campo                 Campo                  @relation(fields: [campoId], references: [id], onDelete: Cascade)
   plantillaRiego        PlantillaRiego?        @relation(fields: [plantillaRiegoId], references: [id])
   registros             RegistroRiego[]
+  registrosMes          RegistroRiegoMes[]
   eventos               RiegoEvento[]
   caudalimetro          CaudalimetroMensual[]
   planBloqueDia         PlanBloqueDia[]
@@ -326,6 +338,22 @@ model RegistroRiego {
 
   @@unique([bloqueId, fecha])
   @@map("registro_riego")
+}
+
+/// Resumen mensual del riego real por bloque. Lo mantiene un trigger de Postgres
+/// sobre `registro_riego` (ver migración 20260926100000): NO escribir a mano.
+model RegistroRiegoMes {
+  bloqueId        String   @map("bloque_id") @db.Uuid
+  /// Primer día del mes.
+  mes             DateTime @db.Date
+  horas           Decimal  @default(0) @db.Decimal(9, 2)
+  diasRegados     Int      @default(0) @map("dias_regados")
+  diasRegistrados Int      @default(0) @map("dias_registrados")
+
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Restrict)
+
+  @@id([bloqueId, mes])
+  @@map("registro_riego_mes")
 }
 
 model RiegoEvento {

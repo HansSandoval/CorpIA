@@ -5,6 +5,8 @@ import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { configurarApp } from "../src/configurar-app";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { FUENTE_DATOS } from "../src/datos/fuente-datos";
+import { FuenteExcel } from "../src/datos/fuente-excel";
 import { CorreoService } from "../src/correo/correo.service";
 import { CAMPO_CODIGO, PrismaFalso } from "./prisma-falso";
 
@@ -32,6 +34,8 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
     const ref = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(db)
+      .overrideProvider(FUENTE_DATOS)
+      .useValue(new FuenteExcel())
       .compile();
     app = configurarApp(ref.createNestApplication());
     await app.init();

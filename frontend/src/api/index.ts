@@ -23,6 +23,7 @@ import type {
   ProgramaDiarioAutoResultado,
   ProgramaDiarioInput,
   ComparacionRiego,
+  MesRegistro,
   RegistroDia,
   RegistroMes,
   ResumenCampo,
@@ -60,6 +61,10 @@ export const api = {
     return USE_MOCK
       ? demora(mock.mockRegistroDiario(desde, hasta))
       : http(`/campos/${campoId}/riego/registro`, { desde, hasta });
+  },
+  /** Meses con riego (índice liviano); el detalle se pide mes a mes. */
+  registroMeses(campoId: string): Promise<MesRegistro[]> {
+    return USE_MOCK ? demora(mock.mockRegistroMeses()) : http(`/campos/${campoId}/riego/meses`);
   },
   registroMensual(campoId: string, anio?: number): Promise<RegistroMes[]> {
     return USE_MOCK

@@ -253,6 +253,13 @@ export interface RegistroMes {
   m3Reales: number | null;
 }
 
+/** Meses con riego registrado — índice para navegar el registro sin traer todo el historial. */
+export interface MesRegistro {
+  anioMes: string; // YYYY-MM
+  bloquesConRiego: number;
+  horas: number;
+}
+
 export interface RiegoLargoBloque {
   bloqueId: string;
   ultimo: string | null;

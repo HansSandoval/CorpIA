@@ -21,6 +21,7 @@ import { Shell } from "@/layout/Shell";
 import { useCampo } from "@/context/CampoProvider";
 import { api } from "@/api";
 import { useAsync } from "@/lib/useAsync";
+import { isoHoy, sumarDias } from "@/lib/semana";
 
 const AXIS = { tick: { fontFamily: "IBM Plex Mono", fontSize: 10, fill: T.muted }, axisLine: { stroke: T.line } };
 const TOOLTIP = { contentStyle: { fontFamily: "IBM Plex Mono", fontSize: 11, border: `1px solid ${T.line}`, borderRadius: 3 } };
@@ -28,7 +29,9 @@ const MESES = ["Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Nov
 
 export function EstacionClimatica() {
   const { campoId } = useCampo();
-  const climaQ = useAsync(() => api.climaDiario(campoId), [campoId]);
+  // Los últimos 6 meses bastan para la serie de 60 días y el promedio de 30:
+  // el historial completo crece año a año y no se necesita acá.
+  const climaQ = useAsync(() => api.climaDiario(campoId, sumarDias(isoHoy(), -183), isoHoy()), [campoId]);
   const histQ = useAsync(() => api.etoHistorico(campoId), [campoId]);
 
   const conDato = useMemo(() => (climaQ.data ?? []).filter((d) => d.eto != null), [climaQ.data]);
