@@ -201,4 +201,11 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
       expect(res.body).toEqual({ enviados: 0, smtpConfigurado: false });
     });
   });
+
+  describe("Salud (monitoreo, sin sesión)", () => {
+    it("responde 503 sin base y no revela detalles internos", async () => {
+      const res = await request(app.getHttpServer()).get("/salud").expect(503);
+      expect(JSON.stringify(res.body)).not.toMatch(/prisma|sin base real|stack|DATABASE/i);
+    });
+  });
 });

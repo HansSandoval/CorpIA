@@ -12,8 +12,16 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // Cuando exista el backend, descomentar para evitar CORS en desarrollo:
-    // proxy: { "/api": { target: "http://localhost:3000", changeOrigin: true } },
+  },
+  // `npm run demo`: versión compilada + backend detrás de `/api` en la misma
+  // dirección, para compartirla con un túnel (cloudflared) sin abrir el 3000.
+  preview: {
+    port: 4173,
+    strictPort: true,
+    allowedHosts: [".trycloudflare.com"],
+    proxy: {
+      "/api": { target: "http://localhost:3000", rewrite: (p) => p.replace(/^\/api/, "") },
+    },
   },
   build: {
     rollupOptions: {

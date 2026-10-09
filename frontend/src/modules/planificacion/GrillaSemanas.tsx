@@ -1,29 +1,25 @@
 /**
  * La planilla en sí: barra de navegación/acciones + la grilla multi-semana
- * (scroll horizontal, cabecera y columna de bloque `sticky`) + los popovers y
- * diálogos de edición rápida. Extract puramente visual desde `Planificacion`
+ * (scroll horizontal, cabecera y columna de bloque `sticky`) + el panel lateral
+ * del bloque (`PanelBloque`: riego largo, patrón de horas y notas) + los menús
+ * y diálogos de edición rápida. El color de las celdas y las medidas de la
+ * grilla salen de `estiloGrilla`. Extract puramente visual desde `Planificacion`
  * — toda la lógica vive en los hooks de `./hooks`; este componente solo
  * calcula lo que hace falta para *dibujar* (reposición, alertas, filtro) y
  * arma el JSX. Ver PLANIFICACION_DISEÑO.md §7.
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, ChevronLeft, ChevronRight, LineChart, Users, Wand2, X } from "lucide-react";
-import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
-import { CodigoBloque, GhostButton, Meter } from "@/design/primitives";
+import { Calendar, ChevronLeft, ChevronRight, Droplet, LineChart, Users, Wand2 } from "lucide-react";
+import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, toneReposicion, VELO } from "@/design/tokens";
+import { CodigoBloque, GhostButton } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
 import { api } from "@/api";
-import type {
-  AnotacionCelda,
-  AyudaContextual,
-  Bloque,
-  ColorCelda,
-  ModoAuto,
-  OrigenCelda,
-} from "@/api";
+import type { AyudaContextual, Bloque, ModoAuto, OrigenCelda } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { useCampo } from "@/context/CampoProvider";
+import { useEsMovil } from "@/lib/usePantalla";
 import { calcularSemana, etoEfectivo, type ResumenSemana } from "@/lib/reposicion";
-import { COLOR_CELDA, COLORES_CELDA } from "@/lib/coloresCelda";
+import { COLOR_CELDA } from "@/lib/coloresCelda";
 import {
   esFinde,
   etiquetaDiaCorta,
@@ -37,27 +33,42 @@ import {
 import { EtoHistoricoModal } from "./EtoHistoricoModal";
 import { CapacidadTurnosModal } from "./CapacidadTurnosModal";
 import { ProgramaDiarioPopover } from "./ProgramaDiarioPopover";
+import { diaConMes, PanelBloque } from "./PanelBloque";
+import {
+  MEDIDAS,
+  MEDIDAS_MOVIL,
+  META_REPOSICION,
+  tonoCelda,
+  type MedidasGrilla,
+  type TonoCelda,
+} from "./estiloGrilla";
 import { nulos, SECTORES, type Grupo, type ResultadoSemana } from "./planUtils";
 import type { UsePlanesSemanaResult } from "./hooks/usePlanesSemana";
 import type { UseAutoPlanResult } from "./hooks/useAutoPlan";
 import type { UseEtoHistoricoResult } from "./hooks/useEtoHistorico";
-import type { RiegoLargoPatch, UseRiegoLargoResult } from "./hooks/useRiegoLargo";
+import type { UseRiegoLargoResult } from "./hooks/useRiegoLargo";
 import type { UseEdicionContextualResult } from "./hooks/useEdicionContextual";
 
 const COLS_SEM = 8; // 7 días + reposición
 
-// Anchos fijos de columna (px). `table-layout: fixed` + estos anchos evitan
-// que, con varias semanas visibles, `table-layout: auto` comprima las
-// columnas por debajo de lo que necesita el contenido (ej. "2.65" recortado
-// a "2,") — el ancho declarado en las cabeceras dejaba de respetarse al
-// crecer el número de columnas.
-const COL_BLOQUE = 108;
-const COL_DIA = 46;
-// La celda de reposición no es solo texto: barra + % (Meter, 88px de por sí)
-// + gap + días regados + lluvia opcional ("3d ↓12,5"). 96 alcanzaba justo
-// para el caso sin lluvia; con `table-layout: fixed` el contenido más largo
-// no tiene dónde desbordar sin pisar la columna siguiente.
-const COL_REP = 150;
+// Anchos fijos de columna (px), según la pantalla — ver `MEDIDAS` en
+// `estiloGrilla.ts`. `table-layout: fixed` + estos anchos evitan que, con
+// varias semanas visibles, `table-layout: auto` comprima las columnas por
+// debajo de lo que necesita el contenido (ej. "2.65" recortado a "2,") — el
+// ancho declarado en las cabeceras dejaba de respetarse al crecer el número
+// de columnas. La de reposición no es solo texto: barra + % + días regados +
+// lluvia opcional; con `table-layout: fixed` el contenido más largo no tiene
+// dónde desbordar sin pisar la columna siguiente.
+
+/** Fondo de la columna de hoy, de arriba abajo. */
+const FONDO_HOY = "#EEF6F0";
+/** Velo que resalta la fila y la columna bajo el cursor (o con el foco). */
+const VELO_CRUCE = "linear-gradient(rgba(34,57,122,0.07),rgba(34,57,122,0.07))";
+const ALTO_GRILLA = "calc(100vh - 210px)";
+/** En teléfono la grilla llena la pantalla bajo la barra superior al desplazar hasta ella. */
+const ALTO_GRILLA_MOVIL = "calc(100dvh - 68px)";
+/** Separador entre semanas: un tono más oscuro que las líneas de celda. */
+const LINEA_SEMANA = "#B4BFD1";
 
 /** Celda de cabecera fija a la izquierda (esquina + rótulos ET0/Lluvia). */
 const headL = (z: number): React.CSSProperties => ({
@@ -67,6 +78,13 @@ const headL = (z: number): React.CSSProperties => ({
   background: T.surface,
   boxShadow: `inset -1px 0 0 ${T.line}`,
 });
+
+/** Fondo de una celda de día: anotación > hoy > fin de semana > blanco. */
+function fondoDia(fecha: string, hoy: string, anotacion?: string | null): string {
+  if (anotacion) return anotacion;
+  if (fecha === hoy) return FONDO_HOY;
+  return esFinde(fecha) ? T.bg : T.surface;
+}
 
 export function GrillaSemanas({
   campoId,
@@ -99,6 +117,9 @@ export function GrillaSemanas({
 }) {
   const { planes, cargando, setHora, setClima, setHorasDisponibles, setAnotacion } = plan;
   const [capacidadAbierto, setCapacidadAbierto] = useState(false);
+  const esMovil = useEsMovil();
+  const m = esMovil ? MEDIDAS_MOVIL : MEDIDAS;
+  const hoy = isoHoy();
   const {
     autoAbierto, setAutoAbierto, modoAuto, setModoAuto, frecuenciaDias, setFrecuenciaDias,
     rango, setRango, bloquesSel, setBloquesSel, generar, generando, error: errorAuto, conflicto, setConflicto,
@@ -306,6 +327,48 @@ export function GrillaSemanas({
     }
   };
 
+  // Resalte de la columna bajo el cursor (o con el foco). Va por una regla CSS
+  // que se reescribe a mano, no por estado: así mover el mouse no vuelve a
+  // dibujar los cientos de celdas de la planilla. La fila se resalta sola con
+  // `:hover`/`:focus-within` (ver `index.css`).
+  const estiloColumnaRef = useRef<HTMLStyleElement>(null);
+  const columnaResaltada = useRef<string | null>(null);
+  const resaltarColumna = (destino: EventTarget | null) => {
+    const col = (destino as HTMLElement | null)?.closest?.<HTMLElement>("td[data-col]")?.dataset.col ?? null;
+    if (col === columnaResaltada.current) return;
+    columnaResaltada.current = col;
+    if (estiloColumnaRef.current) {
+      estiloColumnaRef.current.textContent =
+        col == null ? "" : `.grilla-plan td[data-col="${col}"]{background-image:${VELO_CRUCE} !important}`;
+    }
+  };
+
+  // Panel lateral del bloque: `filaEditar` es el bloque abierto y `anotEditar`
+  // la celda cuya nota se edita dentro del panel (doble clic en la celda).
+  const bloquePanel = filaEditar ? bloques.find((b) => b.id === filaEditar) ?? null : null;
+  const cerrarPanel = useCallback(() => {
+    setFilaEditar(null);
+    setAnotEditar(null);
+  }, [setFilaEditar, setAnotEditar]);
+  const editarNotaPanel = useCallback(
+    (c: { lunes: string; dia: number } | null) =>
+      setAnotEditar(c && filaEditar ? { lunes: c.lunes, bloqueId: filaEditar, dia: c.dia } : null),
+    [setAnotEditar, filaEditar],
+  );
+
+  // En teléfono caben pocos días: al abrir (o al cambiar de semana) la planilla
+  // se desplaza sola para dejar el día de hoy al centro.
+  useEffect(() => {
+    const g = gridRef.current;
+    if (!esMovil || cargando || !g) return;
+    const wi = semanas.findIndex((s) => s.dias.includes(hoy));
+    if (wi < 0) return;
+    const x = wi * (7 * m.colDia + m.colRep) + semanas[wi].dias.indexOf(hoy) * m.colDia;
+    g.scrollLeft = Math.max(0, x - (g.clientWidth - m.colBloque - m.colDia) / 2);
+    // solo al cargar o al moverse de semana; no cada vez que se edita una celda
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esMovil, cargando, base.lunes]);
+
   const mesActual = Number(base.dias[3].slice(5, 7));
   const codigos = useMemo(() => new Map(bloques.map((b) => [b.id, b.codigo])), [bloques]);
   const colTotal = 1 + semanas.length * COLS_SEM;
@@ -313,7 +376,7 @@ export function GrillaSemanas({
   // (junto con table-layout: fixed) para que el navegador no lo recalcule
   // solo — con auto/minWidth nomás, al crecer el número de semanas terminaba
   // comprimiendo columnas por debajo de su ancho declarado.
-  const anchoTabla = COL_BLOQUE + semanas.length * (7 * COL_DIA + COL_REP);
+  const anchoTabla = m.colBloque + semanas.length * (7 * m.colDia + m.colRep);
 
   return (
     <Shell titulo="Planificación" ancho="completo">
@@ -328,7 +391,7 @@ export function GrillaSemanas({
               Semana {base.numero}
               {nSemanas > 1 && `–${semanas[nSemanas - 1].numero}`}
             </div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted, marginTop: 1 }}>
+            <div style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: T.muted, marginTop: 1 }}>
               {fechaLarga(semanas[0].dias[0])} — {fechaLarga(semanas[nSemanas - 1].dias[6])}
             </div>
           </div>
@@ -352,16 +415,17 @@ export function GrillaSemanas({
 
           <div style={{ width: 1, height: 22, background: T.lineSoft, margin: "0 2px" }} />
           <div style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted }}>SEMANAS</span>
+            <span style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: T.muted }}>Semanas</span>
             {[1, 2, 3, 4].map((n) => (
               <button
                 key={n}
                 onClick={() => setNSemanas(n)}
+                aria-pressed={nSemanas === n}
                 style={{
                   fontFamily: FONT_MONO,
-                  fontSize: 11.5,
-                  width: 24,
-                  height: 24,
+                  fontSize: 12,
+                  width: 26,
+                  height: 26,
                   color: nSemanas === n ? "#fff" : T.inkSoft,
                   background: nSemanas === n ? T.crop : T.bg,
                   border: `1px solid ${nSemanas === n ? T.crop : T.line}`,
@@ -374,14 +438,16 @@ export function GrillaSemanas({
             ))}
           </div>
 
+
           <div style={{ flex: 1 }} />
 
           <select
             value={filtro}
             onChange={(e) => setFiltro(e.target.value)}
+            aria-label="Filtrar bloques"
             style={{
-              fontFamily: FONT_MONO,
-              fontSize: 10.5,
+              fontFamily: FONT_SANS,
+              fontSize: 12,
               color: filtro ? T.crop : T.inkSoft,
               background: filtro ? T.cropSoft : T.bg,
               border: `1px solid ${filtro ? T.crop : T.line}`,
@@ -389,20 +455,20 @@ export function GrillaSemanas({
               padding: "4px 6px",
             }}
           >
-            <option value="">todos los bloques</option>
+            <option value="">Todos los bloques</option>
             {sectores.map((g) => (
               <option key={g.sector} value={g.sector}>
-                sector {g.sector}
+                Sector {g.sector}
               </option>
             ))}
-            <option value="largo">con riego largo</option>
-            <option value="bajo">bajo meta</option>
-            <option value="sobre">sobre meta</option>
+            <option value="largo">Con riego largo</option>
+            <option value="bajo">Bajo meta</option>
+            <option value="sobre">Sobre meta</option>
           </select>
 
           {!soloLectura && <div style={{ position: "relative" }}>
             <BtnAccion onClick={() => setAutoAbierto((v) => !v)} activo={autoAbierto}>
-              <Wand2 size={13} /> planificar automático
+              <Wand2 size={13} /> Planificar automático
             </BtnAccion>
             {autoAbierto && (
               <AutoPopover
@@ -419,6 +485,7 @@ export function GrillaSemanas({
                 onVaciarRango={vaciarRango}
                 generando={generando}
                 error={errorAuto}
+                movil={esMovil}
                 onCerrar={() => setAutoAbierto(false)}
               />
             )}
@@ -427,413 +494,488 @@ export function GrillaSemanas({
             <LineChart size={13} /> ETo histórico
           </BtnAccion>
           <BtnAccion onClick={() => setCapacidadAbierto(true)}>
-            <Users size={13} /> capacidad de turnos
+            <Users size={13} /> Capacidad de turnos
           </BtnAccion>
         </div>
 
         {cargando ? (
           <div style={{ padding: 40, color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
         ) : (
-          <div ref={gridRef} onKeyDown={onKeyGrid} style={grilla}>
-            <table
-              style={{
-                borderCollapse: "separate",
-                borderSpacing: 0,
-                tableLayout: "fixed",
-                width: anchoTabla,
-                minWidth: "100%",
-              }}
+          <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+            <div
+              ref={gridRef}
+              className="grilla-plan"
+              onKeyDown={onKeyGrid}
+              onMouseOver={(e) => resaltarColumna(e.target)}
+              onMouseLeave={() => resaltarColumna(document.activeElement)}
+              onFocus={(e) => resaltarColumna(e.target)}
+              onBlur={() => resaltarColumna(null)}
+              style={esMovil ? { ...grilla, maxHeight: ALTO_GRILLA_MOVIL } : grilla}
             >
-              <colgroup>
-                <col style={{ width: COL_BLOQUE }} />
-                {semanas.map((s) => (
-                  <Fragment key={s.lunes}>
-                    {s.dias.map((d) => (
-                      <col key={d} style={{ width: COL_DIA }} />
-                    ))}
-                    <col style={{ width: COL_REP }} />
-                  </Fragment>
-                ))}
-              </colgroup>
-              <thead style={{ position: "sticky", top: 0, zIndex: 15 }}>
-                {/* rótulo de cada semana */}
-                <tr>
-                  <th style={{ ...thBase, ...headL(20), textAlign: "left" }} rowSpan={2}>
-                    Bloque
-                  </th>
-                  {semanas.map((s, wi) => {
-                    const c = calcs[s.lunes];
-                    return (
-                      <th
-                        key={s.lunes}
-                        colSpan={COLS_SEM}
-                        style={{
-                          ...thBase,
-                          textAlign: "left",
-                          padding: "5px 8px 5px 12px",
-                          background: T.bg,
-                          boxShadow: `${wi > 0 ? `inset 2px 0 0 ${T.line}, ` : ""}inset 0 -1px 0 ${T.lineSoft}`,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={{ fontFamily: FONT_DISPLAY, fontSize: 12, fontWeight: 600, color: T.ink }}>
-                            Semana {s.numero} · {s.etiqueta}
-                          </span>
-                          {c && (
-                            <span style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.faint, textTransform: "none", letterSpacing: 0 }}>
-                              rep {c.reposicionPromedio}% · {c.horasTotales} h
-                              {c.lluviaTotal > 0 ? ` · ${c.lluviaTotal} mm lluvia` : ""}
-                              {planes[s.lunes]?.guardado ? " · guardado" : ""}
-                            </span>
-                          )}
-                          <div style={{ flex: 1 }} />
-                          <button
-                            onClick={(e) => {
-                              const r = e.currentTarget.getBoundingClientRect();
-                              setMenuSemana((m) =>
-                                m?.lunes === s.lunes ? null : { lunes: s.lunes, x: r.right, y: r.bottom },
-                              );
-                            }}
-                            style={{
-                              fontFamily: FONT_MONO,
-                              fontSize: 13,
-                              lineHeight: 1,
-                              color: T.muted,
-                              background: "none",
-                              border: "none",
-                              cursor: "pointer",
-                              padding: "2px 4px",
-                            }}
-                            title="acciones de la semana"
-                          >
-                            ⋯
-                          </button>
-                        </div>
-                      </th>
-                    );
-                  })}
-                </tr>
-                {/* días */}
-                <tr>
-                  {semanas.map((s, wi) =>
-                    s.dias
-                      .map((d, di) => {
-                        const { dia, num } = etiquetaDiaCorta(d);
-                        const esHoy = d === isoHoy();
-                        const pasado = d < isoHoy();
-                        return (
-                          <th
-                            key={d}
-                            onClick={() => setProgramaDiarioFecha(d)}
-                            title="programación diaria de este día"
-                            style={{
-                              ...thBase,
-                              width: 40,
-                              padding: "4px 3px",
-                              cursor: "pointer",
-                              background: esHoy ? T.cropSoft : esFinde(d) ? T.bg : T.surface,
-                              color: esHoy ? T.crop : pasado ? T.faint : T.muted,
-                              boxShadow: `${wi > 0 && di === 0 ? `inset 2px 0 0 ${T.line}, ` : ""}inset 0 -1px 0 ${T.lineSoft}`,
-                            }}
-                          >
-                            {dia}
-                            <br />
-                            <span style={{ fontWeight: 600, color: esHoy ? T.crop : T.inkSoft }}>{num}</span>
-                          </th>
-                        );
-                      })
-                      .concat(
+              <style ref={estiloColumnaRef} />
+              <table
+                style={{
+                  borderCollapse: "separate",
+                  borderSpacing: 0,
+                  tableLayout: "fixed",
+                  width: anchoTabla,
+                  minWidth: "100%",
+                }}
+              >
+                <colgroup>
+                  <col style={{ width: m.colBloque }} />
+                  {semanas.map((s) => (
+                    <Fragment key={s.lunes}>
+                      {s.dias.map((d) => (
+                        <col key={d} style={{ width: m.colDia }} />
+                      ))}
+                      <col style={{ width: m.colRep }} />
+                    </Fragment>
+                  ))}
+                </colgroup>
+                <thead style={{ position: "sticky", top: 0, zIndex: 15 }}>
+                  {/* rótulo de cada semana */}
+                  <tr>
+                    <th style={{ ...thBase, ...headL(20), textAlign: "left", paddingLeft: 12 }} rowSpan={2}>
+                      Bloque
+                    </th>
+                    {semanas.map((s, wi) => {
+                      const c = calcs[s.lunes];
+                      return (
                         <th
-                          key={`${s.lunes}-rep`}
+                          key={s.lunes}
+                          colSpan={COLS_SEM}
                           style={{
                             ...thBase,
-                            width: 96,
                             textAlign: "left",
-                            paddingLeft: 10,
-                            boxShadow: `inset 0 -1px 0 ${T.lineSoft}`,
+                            padding: "6px 8px 6px 12px",
+                            background: T.bg,
+                            boxShadow: `${wi > 0 ? `inset 2px 0 0 ${LINEA_SEMANA}, ` : ""}inset 0 -1px 0 ${T.lineSoft}`,
                           }}
                         >
-                          reposición
-                        </th>,
-                      ),
-                  )}
-                </tr>
-                {/* ET0 teórico */}
-                <tr>
-                  <td style={{ ...tdClima, ...headL(18), textAlign: "left", color: T.muted }} title="calculado a partir del ETo histórico">
-                    ET0 teórico
-                  </td>
-                  {semanas.map((s, wi) => {
-                    const p = planes[s.lunes];
-                    return [
-                      ...p.et0.map((v, i) => (
-                        <td
-                          key={`${s.lunes}-et0-${i}`}
-                          style={{
-                            ...tdClima,
-                            background: esFinde(s.dias[i]) ? T.bg : T.surface,
-                            boxShadow: wi > 0 && i === 0 ? `inset 2px 0 0 ${T.line}` : undefined,
-                          }}
-                        >
-                          <NumCell value={v} onChange={(n) => setClima(s.lunes, "et0", i, n)} r={-3} c={wi * COLS_SEM + i} step={0.1} placeholder="·" />
-                        </td>
-                      )),
-                      <td key={`${s.lunes}-et0-r`} style={{ ...tdClima, background: T.surface, textAlign: "left", paddingLeft: 10, color: T.faint }}>
-                        {calcs[s.lunes] ? `dem ${calcs[s.lunes].demanda}` : ""}
-                      </td>,
-                    ];
-                  })}
-                </tr>
-                {/* ET0 real — medido de verdad (WiseConn/DropControl); "–" sin dato aún */}
-                <tr>
-                  <td style={{ ...tdClima, ...headL(18), textAlign: "left", color: T.muted }} title="medido (estación / WiseConn-DropControl). Sin dato = usa el teórico">
-                    ET0 real
-                  </td>
-                  {semanas.map((s, wi) => {
-                    const p = planes[s.lunes];
-                    return [
-                      ...p.et0Real.map((v, i) => (
-                        <td
-                          key={`${s.lunes}-et0r-${i}`}
-                          style={{
-                            ...tdClima,
-                            background: esFinde(s.dias[i]) ? T.bg : T.surface,
-                            boxShadow: wi > 0 && i === 0 ? `inset 2px 0 0 ${T.line}` : undefined,
-                          }}
-                        >
-                          <NumCell value={v} onChange={(n) => setClima(s.lunes, "et0Real", i, n)} r={-2} c={wi * COLS_SEM + i} step={0.1} placeholder="–" />
-                        </td>
-                      )),
-                      <td key={`${s.lunes}-et0r-r`} style={{ ...tdClima, background: T.surface }} />,
-                    ];
-                  })}
-                </tr>
-                {/* Lluvia */}
-                <tr>
-                  <td style={{ ...tdClima, ...headL(18), textAlign: "left", color: T.muted }}>Lluvia</td>
-                  {semanas.map((s, wi) => {
-                    const p = planes[s.lunes];
-                    return [
-                      ...p.lluvia.map((v, i) => (
-                        <td
-                          key={`${s.lunes}-ll-${i}`}
-                          style={{
-                            ...tdClima,
-                            background: esFinde(s.dias[i]) ? T.bg : T.surface,
-                            boxShadow: `${wi > 0 && i === 0 ? `inset 2px 0 0 ${T.line}, ` : ""}inset 0 -1px 0 ${T.line}`,
-                          }}
-                        >
-                          <NumCell value={v} onChange={(n) => setClima(s.lunes, "lluvia", i, n)} r={-1} c={wi * COLS_SEM + i} step={1} placeholder="0" />
-                        </td>
-                      )),
-                      <td key={`${s.lunes}-ll-r`} style={{ ...tdClima, background: T.surface, boxShadow: `inset 0 -1px 0 ${T.line}` }} />,
-                    ];
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {sectoresVista.map((g) => (
-                  <SectorFila key={g.sector} sector={g.sector} colSpan={colTotal}>
-                    {g.bloques.map((b, ri) => {
-                      const alerta = alertaBloque.get(b.id) ?? null;
-                      const largoSemana = semanas.some((s) => planes[s.lunes]?.riegoLargoDia[b.id] != null);
-                      return (
-                      <tr key={b.id}>
-                        <td
-                          style={{ ...tdBloque, ...stickyL, cursor: "pointer" }}
-                          onClick={() => !soloLectura && setFilaEditar(b.id)}
-                          title="editar este bloque"
-                        >
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                            {alerta && (
-                              <span
-                                title={
-                                  alerta === "bajo"
-                                    ? "reposición bajo meta en las semanas visibles"
-                                    : "reposición sobre meta en las semanas visibles"
-                                }
-                                style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: 999,
-                                  flexShrink: 0,
-                                  background: alerta === "bajo" ? T.alert : T.water,
-                                }}
-                              />
-                            )}
-                            <CodigoBloque codigo={b.codigo} />
-                            {largoSemana && (
-                              <span style={{ fontFamily: FONT_MONO, fontSize: 8.5, fontWeight: 700, color: T.soil }}>
-                                RL
+                          <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+                            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 12.5, fontWeight: 600, color: T.ink }}>
+                              Semana {s.numero} · {s.etiqueta}
+                            </span>
+                            {c && (
+                              <span style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: T.muted }}>
+                                <span style={{ fontWeight: 600, color: toneReposicion(c.reposicionPromedio).color }}>
+                                  {c.reposicionPromedio}%
+                                </span>{" "}
+                                reposición · {c.horasTotales.toLocaleString("es-CL")} h
+                                {c.lluviaTotal > 0 ? ` · ${c.lluviaTotal.toLocaleString("es-CL")} mm lluvia` : ""}
+                                {planes[s.lunes]?.guardado ? " · guardado" : ""}
                               </span>
                             )}
-                          </span>
-                        </td>
-                        {semanas.map((s, wi) => {
-                          const p = planes[s.lunes];
-                          const horas = p.horas[b.id] ?? nulos();
-                          const origen = p.origen[b.id] ?? nulos<OrigenCelda | null>();
-                          const largoDia = p.riegoLargoDia[b.id] ?? null;
-                          const fila = filasPorSemana[s.lunes]?.get(b.id);
-                          const rowIdx = filaIndexPorBloque.get(b.id) ?? ri;
-                          return [
-                            ...horas.map((h, di) => {
-                              const anot = p.anotaciones[`${b.id}|${di}`];
-                              const col = anot?.color ? COLOR_CELDA[anot.color] : null;
-                              return (
-                                <td
-                                  key={`${s.lunes}-${di}`}
-                                  onDoubleClick={() =>
-                                    !soloLectura && setAnotEditar({ lunes: s.lunes, bloqueId: b.id, dia: di })
-                                  }
-                                  style={{
-                                    ...tdCell,
-                                    position: "relative",
-                                    borderLeft:
-                                      wi > 0 && di === 0
-                                        ? `2px solid ${T.line}`
-                                        : `1px solid ${T.lineSoft}`,
-                                    background: col
-                                      ? col.bg
-                                      : esFinde(s.dias[di])
-                                        ? T.bg
-                                        : undefined,
-                                    boxShadow: largoDia === di ? `inset 0 0 0 1.5px ${T.soil}` : undefined,
-                                  }}
-                                >
-                                  <NumCell
-                                    value={h}
-                                    onChange={(n) => setHora(s.lunes, b.id, di, n)}
-                                    r={rowIdx}
-                                    c={wi * COLS_SEM + di}
-                                    step={0.5}
-                                    placeholder="·"
-                                    emphasize={(h ?? 0) >= 4}
-                                    origen={origen[di]}
-                                  />
-                                  {anot?.nota && (
-                                    <span
-                                      title={anot.nota}
-                                      style={{
-                                        position: "absolute",
-                                        top: 0,
-                                        right: 0,
-                                        width: 0,
-                                        height: 0,
-                                        borderTop: `6px solid ${col?.punto ?? T.ink}`,
-                                        borderLeft: "6px solid transparent",
-                                      }}
-                                    />
-                                  )}
-                                </td>
-                              );
-                            }),
-                            <td
-                              key={`${s.lunes}-rep`}
-                              style={{ borderBottom: `1px solid ${T.lineSoft}`, padding: "3px 8px 3px 10px", whiteSpace: "nowrap" }}
+                            <div style={{ flex: 1 }} />
+                            <button
+                              onClick={(e) => {
+                                const r = e.currentTarget.getBoundingClientRect();
+                                setMenuSemana((prev) =>
+                                  prev?.lunes === s.lunes ? null : { lunes: s.lunes, x: r.right, y: r.bottom },
+                                );
+                              }}
+                              style={{
+                                fontFamily: FONT_MONO,
+                                fontSize: 15,
+                                lineHeight: 1,
+                                color: T.muted,
+                                background: "none",
+                                border: "none",
+                                cursor: "pointer",
+                                padding: "2px 6px",
+                              }}
+                              title="Acciones de la semana"
+                              aria-label={`Acciones de la semana ${s.numero}`}
                             >
-                              {fila && fila.mmRecuperados > 0 ? (
-                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                  <Meter pct={fila.reposicionPct} width={44} />
-                                  <span style={{ fontFamily: FONT_MONO, fontSize: 9, color: T.faint }}>
-                                    {fila.diasRegados > 0 ? `${fila.diasRegados}d` : ""}
-                                    {fila.mmLluvia > 0 ? (
-                                      <span style={{ color: T.water }}> {fila.mmLluvia}↓</span>
-                                    ) : null}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.faint }}>—</span>
-                              )}
-                            </td>,
-                          ];
-                        })}
-                      </tr>
+                              ⋯
+                            </button>
+                          </div>
+                        </th>
                       );
                     })}
-                  </SectorFila>
-                ))}
-                {/* totales por día — carga de riego por semana */}
-                <tr>
-                  <td
-                    style={{
-                      ...tdBloque,
-                      ...stickyL,
-                      zIndex: 6,
-                      background: T.bgDeep,
-                      fontFamily: FONT_MONO,
-                      fontSize: 9.5,
-                      color: T.muted,
-                      borderTop: `1px solid ${T.line}`,
-                    }}
-                  >
-                    Σ día
-                  </td>
-                  {semanas.map((s, wi) => {
-                    const tot = totalesPorSemana[s.lunes] ?? { horas: new Array(7).fill(0), m3h: new Array(7).fill(0) };
-                    return [
-                      ...tot.horas.map((h, di) => (
+                  </tr>
+                  {/* días */}
+                  <tr>
+                    {semanas.map((s, wi) =>
+                      s.dias
+                        .map((d, di) => {
+                          const { dia, num } = etiquetaDiaCorta(d);
+                          const esHoy = d === hoy;
+                          const pasado = d < hoy;
+                          const nombre = dia.charAt(0).toUpperCase() + dia.slice(1);
+                          return (
+                            <th
+                              key={d}
+                              onClick={() => setProgramaDiarioFecha(d)}
+                              title="Programación diaria de este día"
+                              style={{
+                                ...thBase,
+                                padding: "4px 3px",
+                                cursor: "pointer",
+                                background: esHoy ? FONDO_HOY : esFinde(d) ? T.bg : T.surface,
+                                color: pasado ? T.faint : T.muted,
+                                boxShadow: `${wi > 0 && di === 0 ? `inset 2px 0 0 ${LINEA_SEMANA}, ` : ""}inset 0 -1px 0 ${T.lineSoft}`,
+                              }}
+                            >
+                              <div
+                                style={
+                                  esHoy
+                                    ? { background: T.crop, color: "#fff", borderRadius: 6, padding: "2px 0", margin: "0 2px" }
+                                    : undefined
+                                }
+                              >
+                                {nombre}
+                                <br />
+                                <span
+                                  style={{
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    color: esHoy ? "#fff" : pasado ? T.faint : T.ink,
+                                  }}
+                                >
+                                  {num}
+                                </span>
+                              </div>
+                            </th>
+                          );
+                        })
+                        .concat(
+                          <th
+                            key={`${s.lunes}-rep`}
+                            style={{
+                              ...thBase,
+                              textAlign: "left",
+                              paddingLeft: 12,
+                              verticalAlign: "bottom",
+                              boxShadow: `inset 1px 0 0 ${T.lineSoft}, inset 0 -1px 0 ${T.lineSoft}`,
+                            }}
+                          >
+                            Reposición
+                          </th>,
+                        ),
+                    )}
+                  </tr>
+                  {/* ET0 teórico */}
+                  <tr>
+                    <td style={{ ...tdClima, ...headL(18), ...rotuloClima }} title="Calculado a partir del ETo histórico">
+                      ET0 teórico
+                    </td>
+                    {semanas.map((s, wi) => {
+                      const p = planes[s.lunes];
+                      return [
+                        ...p.et0.map((v, i) => (
+                          <td
+                            key={`${s.lunes}-et0-${i}`}
+                            data-col={wi * COLS_SEM + i}
+                            style={{
+                              ...tdClima,
+                              backgroundColor: fondoDia(s.dias[i], hoy),
+                              borderLeft: bordeIzq(wi, i),
+                            }}
+                          >
+                            <NumCell etiqueta={`ET0 teórico, ${diaConMes(s.dias[i])}`} value={v} onChange={(n) => setClima(s.lunes, "et0", i, n)} r={-3} c={wi * COLS_SEM + i} step={0.1} placeholder="·" />
+                          </td>
+                        )),
+                        <td key={`${s.lunes}-et0-r`} style={{ ...tdClima, ...notaClima }}>
+                          {calcs[s.lunes] ? `demanda ${calcs[s.lunes].demanda.toLocaleString("es-CL")} mm` : ""}
+                        </td>,
+                      ];
+                    })}
+                  </tr>
+                  {/* ET0 real — medido de verdad (WiseConn/DropControl); "–" sin dato aún */}
+                  <tr>
+                    <td
+                      style={{ ...tdClima, ...headL(18), ...rotuloClima }}
+                      title="Medido (estación / WiseConn-DropControl). Sin dato = usa el teórico"
+                    >
+                      ET0 real
+                    </td>
+                    {semanas.map((s, wi) => {
+                      const p = planes[s.lunes];
+                      return [
+                        ...p.et0Real.map((v, i) => (
+                          <td
+                            key={`${s.lunes}-et0r-${i}`}
+                            data-col={wi * COLS_SEM + i}
+                            style={{
+                              ...tdClima,
+                              backgroundColor: fondoDia(s.dias[i], hoy),
+                              borderLeft: bordeIzq(wi, i),
+                            }}
+                          >
+                            <NumCell etiqueta={`ET0 real, ${diaConMes(s.dias[i])}`} value={v} onChange={(n) => setClima(s.lunes, "et0Real", i, n)} r={-2} c={wi * COLS_SEM + i} step={0.1} placeholder="–" />
+                          </td>
+                        )),
+                        <td key={`${s.lunes}-et0r-r`} style={{ ...tdClima, ...notaClima }} />,
+                      ];
+                    })}
+                  </tr>
+                  {/* Lluvia */}
+                  <tr>
+                    <td style={{ ...tdClima, ...headL(18), ...rotuloClima, borderBottom: `1px solid ${T.line}` }}>Lluvia</td>
+                    {semanas.map((s, wi) => {
+                      const p = planes[s.lunes];
+                      return [
+                        ...p.lluvia.map((v, i) => (
+                          <td
+                            key={`${s.lunes}-ll-${i}`}
+                            data-col={wi * COLS_SEM + i}
+                            style={{
+                              ...tdClima,
+                              backgroundColor: fondoDia(s.dias[i], hoy),
+                              borderLeft: bordeIzq(wi, i),
+                              borderBottom: `1px solid ${T.line}`,
+                            }}
+                          >
+                            <NumCell etiqueta={`Lluvia, ${diaConMes(s.dias[i])}`} value={v} onChange={(n) => setClima(s.lunes, "lluvia", i, n)} r={-1} c={wi * COLS_SEM + i} step={1} placeholder="0" />
+                          </td>
+                        )),
+                        <td key={`${s.lunes}-ll-r`} style={{ ...tdClima, ...notaClima, borderBottom: `1px solid ${T.line}` }} />,
+                      ];
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sectoresVista.map((g) => (
+                    <SectorFila key={g.sector} sector={g.sector} colSpan={colTotal}>
+                      {g.bloques.map((b, ri) => {
+                        const alerta = alertaBloque.get(b.id) ?? null;
+                        const seleccionado = b.id === filaEditar;
+                        return (
+                          <tr key={b.id} className={`fila-bloque${seleccionado ? " fila-sel" : ""}`}>
+                            <td
+                              style={{
+                                ...tdBloque,
+                                ...stickyL,
+                                height: m.altoFila,
+                                boxShadow: seleccionado
+                                  ? `inset 3px 0 0 ${T.navy}, inset -1px 0 0 ${T.line}`
+                                  : stickyL.boxShadow,
+                              }}
+                            >
+                              <button
+                                disabled={soloLectura}
+                                onClick={() => {
+                                  setAnotEditar(null);
+                                  setFilaEditar(seleccionado ? null : b.id);
+                                }}
+                                aria-expanded={seleccionado}
+                                title={soloLectura ? undefined : "Abrir el panel de este bloque"}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  width: "100%",
+                                  height: "100%",
+                                  padding: "0 10px 0 12px",
+                                  background: "none",
+                                  border: "none",
+                                  cursor: soloLectura ? "default" : "pointer",
+                                  textAlign: "left",
+                                }}
+                              >
+                                {alerta && (
+                                  <span
+                                    title={
+                                      alerta === "bajo"
+                                        ? "Reposición bajo meta en las semanas visibles"
+                                        : "Reposición sobre meta en las semanas visibles"
+                                    }
+                                    style={{
+                                      width: 8,
+                                      height: 8,
+                                      borderRadius: 999,
+                                      flexShrink: 0,
+                                      background: alerta === "bajo" ? T.alert : T.water,
+                                    }}
+                                  />
+                                )}
+                                <CodigoBloque codigo={b.codigo} size={m.fuenteCelda} />
+                              </button>
+                            </td>
+                            {semanas.map((s, wi) => {
+                              const p = planes[s.lunes];
+                              const horas = p.horas[b.id] ?? nulos();
+                              const origen = p.origen[b.id] ?? nulos<OrigenCelda | null>();
+                              const largoDia = p.riegoLargoDia[b.id] ?? null;
+                              const fila = filasPorSemana[s.lunes]?.get(b.id);
+                              const rowIdx = filaIndexPorBloque.get(b.id) ?? ri;
+                              return [
+                                ...horas.map((h, di) => {
+                                  const anot = p.anotaciones[`${b.id}|${di}`];
+                                  const col = anot?.color ? COLOR_CELDA[anot.color] : null;
+                                  const fecha = s.dias[di];
+                                  const tono = tonoCelda({
+                                    horas: h,
+                                    pasado: fecha < hoy,
+                                    manual: origen[di] !== "auto",
+                                    largo: largoDia === di,
+                                  });
+                                  return (
+                                    <td
+                                      key={`${s.lunes}-${di}`}
+                                      data-col={wi * COLS_SEM + di}
+                                      onDoubleClick={() => {
+                                        if (soloLectura) return;
+                                        setFilaEditar(b.id);
+                                        setAnotEditar({ lunes: s.lunes, bloqueId: b.id, dia: di });
+                                      }}
+                                      style={{
+                                        ...tdCell,
+                                        position: "relative",
+                                        height: m.altoFila,
+                                        padding: m.margenCelda,
+                                        borderLeft: bordeIzq(wi, di),
+                                        backgroundColor: fondoDia(fecha, hoy, col?.bg),
+                                        boxShadow: col ? `inset 0 0 0 2px ${col.borde}` : undefined,
+                                      }}
+                                    >
+                                      <NumCell
+                                        etiqueta={`${b.codigo}, ${diaConMes(fecha)}`}
+                                        value={h}
+                                        onChange={(n) => setHora(s.lunes, b.id, di, n)}
+                                        r={rowIdx}
+                                        c={wi * COLS_SEM + di}
+                                        step={0.5}
+                                        emphasize={(h ?? 0) >= 4}
+                                        tono={tono}
+                                        medidas={m}
+                                      />
+                                      {anot?.nota && (
+                                        <span
+                                          title={anot.nota}
+                                          style={{
+                                            position: "absolute",
+                                            top: 0,
+                                            right: 0,
+                                            width: 0,
+                                            height: 0,
+                                            borderTop: `9px solid ${col?.punto ?? T.ink}`,
+                                            borderLeft: "9px solid transparent",
+                                          }}
+                                        />
+                                      )}
+                                    </td>
+                                  );
+                                }),
+                                <td
+                                  key={`${s.lunes}-rep`}
+                                  style={{
+                                    borderBottom: `1px solid ${T.line}`,
+                                    borderLeft: `1px solid ${T.line}`,
+                                    padding: "0 8px 0 12px",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {fila && fila.mmRecuperados > 0 ? (
+                                    <CeldaReposicion
+                                      pct={fila.reposicionPct}
+                                      dias={fila.diasRegados}
+                                      lluvia={fila.mmLluvia}
+                                      medidas={m}
+                                    />
+                                  ) : (
+                                    <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: T.faint }}>—</span>
+                                  )}
+                                </td>,
+                              ];
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </SectorFila>
+                  ))}
+                  {/* totales por día — carga de riego por semana */}
+                  <tr>
+                    <td
+                      style={{
+                        ...tdBloque,
+                        ...stickyL,
+                        zIndex: 6,
+                        background: T.bgDeep,
+                        padding: "0 10px 0 12px",
+                        fontFamily: FONT_SANS,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: T.inkSoft,
+                        borderTop: `1px solid ${T.line}`,
+                      }}
+                    >
+                      Horas del día
+                    </td>
+                    {semanas.map((s, wi) => {
+                      const tot = totalesPorSemana[s.lunes] ?? { horas: new Array(7).fill(0), m3h: new Array(7).fill(0) };
+                      return [
+                        ...tot.horas.map((h, di) => (
+                          <td
+                            key={`${s.lunes}-tot-${di}`}
+                            data-col={wi * COLS_SEM + di}
+                            title={`${h} h · ${tot.m3h[di].toLocaleString("es-CL")} m³/h`}
+                            style={{
+                              ...tdCell,
+                              textAlign: "center",
+                              padding: "6px 2px",
+                              backgroundColor: T.bgDeep,
+                              borderTop: `1px solid ${T.line}`,
+                              borderLeft: bordeIzq(wi, di),
+                              fontFamily: FONT_MONO,
+                              fontSize: 11.5,
+                              fontWeight: s.dias[di] === hoy ? 600 : 400,
+                              color: h > 0 ? (s.dias[di] === hoy ? T.crop : T.inkSoft) : T.faint,
+                            }}
+                          >
+                            {h > 0 ? h.toLocaleString("es-CL") : ""}
+                          </td>
+                        )),
                         <td
-                          key={`${s.lunes}-tot-${di}`}
-                          title={`${h} h · ${tot.m3h[di].toLocaleString("es-CL")} m³/h`}
+                          key={`${s.lunes}-tot-r`}
                           style={{
                             ...tdCell,
-                            textAlign: "center",
-                            padding: "3px 2px",
-                            background: T.bgDeep,
+                            backgroundColor: T.bgDeep,
                             borderTop: `1px solid ${T.line}`,
-                            borderLeft: wi > 0 && di === 0 ? `2px solid ${T.line}` : `1px solid ${T.lineSoft}`,
-                            fontFamily: FONT_MONO,
-                            fontSize: 9,
-                            color: h > 0 ? T.inkSoft : T.faint,
+                            borderLeft: `1px solid ${T.lineSoft}`,
+                            padding: "6px 12px",
+                            fontFamily: FONT_SANS,
+                            fontSize: 11.5,
+                            color: T.inkSoft,
+                            whiteSpace: "nowrap",
                           }}
                         >
-                          {h > 0 ? h : "·"}
-                        </td>
-                      )),
-                      <td
-                        key={`${s.lunes}-tot-r`}
-                        style={{
-                          ...tdCell,
-                          background: T.bgDeep,
-                          borderTop: `1px solid ${T.line}`,
-                          padding: "3px 10px",
-                          fontFamily: FONT_MONO,
-                          fontSize: 9,
-                          color: T.faint,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        Σ {calcs[s.lunes]?.horasTotales ?? 0} h
-                      </td>,
-                    ];
-                  })}
-                </tr>
-              </tbody>
-            </table>
+                          Total {(calcs[s.lunes]?.horasTotales ?? 0).toLocaleString("es-CL")} h
+                        </td>,
+                      ];
+                    })}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {bloquePanel && (
+              <PanelBloque
+                bloque={bloquePanel}
+                ficha={largoPorBloque.get(bloquePanel.id) ?? null}
+                semanas={semanas}
+                planes={planes}
+                celda={
+                  anotEditar && anotEditar.bloqueId === bloquePanel.id
+                    ? { lunes: anotEditar.lunes, dia: anotEditar.dia }
+                    : null
+                }
+                onEditarCelda={editarNotaPanel}
+                onGuardarAnotacion={(lunes, dia, a) => setAnotacion(lunes, bloquePanel.id, dia, a)}
+                onAplicar={(patron) => plan.aplicarFila(bloquePanel.id, patron)}
+                onGuardarRiegoLargo={(patch) => void guardarRiegoLargo(bloquePanel.id, patch)}
+                onCerrar={cerrarPanel}
+                altoMaximo={ALTO_GRILLA}
+                movil={esMovil}
+              />
+            )}
           </div>
         )}
 
         <AyudaContextualPie campoId={campoId} mes={mesActual} />
       </div>
-
-      {anotEditar && planes[anotEditar.lunes] && (
-        <AnotacionPopover
-          bloque={codigos.get(anotEditar.bloqueId) ?? anotEditar.bloqueId}
-          fecha={semanas.find((s) => s.lunes === anotEditar.lunes)!.dias[anotEditar.dia]}
-          valor={
-            planes[anotEditar.lunes].anotaciones[`${anotEditar.bloqueId}|${anotEditar.dia}`] ?? {
-              color: null,
-              nota: "",
-            }
-          }
-          onGuardar={(a) => {
-            setAnotacion(anotEditar.lunes, anotEditar.bloqueId, anotEditar.dia, a);
-            setAnotEditar(null);
-          }}
-          onCerrar={() => setAnotEditar(null)}
-        />
-      )}
 
       {conflicto && (
         <ConflictoDialog
@@ -886,21 +1028,6 @@ export function GrillaSemanas({
           }}
           maxRepetir={4}
           onCerrar={() => setMenuSemana(null)}
-        />
-      )}
-
-      {filaEditar && (
-        <FilaEditarPopover
-          bloque={codigos.get(filaEditar) ?? filaEditar}
-          ficha={largoPorBloque.get(filaEditar) ?? null}
-          horasNormales={bloques.find((b) => b.id === filaEditar)?.horasNormales ?? 2}
-          nSemanas={semanas.length}
-          onAplicar={(patron) => {
-            plan.aplicarFila(filaEditar, patron);
-            setFilaEditar(null);
-          }}
-          onGuardarRiegoLargo={(patch) => void guardarRiegoLargo(filaEditar, patch)}
-          onCerrar={() => setFilaEditar(null)}
         />
       )}
 
@@ -979,7 +1106,7 @@ function MenuSemana({
         <button style={item} onClick={onExportar}>
           exportar a CSV
         </button>
-        <div style={{ padding: "6px 12px 2px", fontFamily: FONT_MONO, fontSize: 9, color: T.muted }}>
+        <div style={{ padding: "6px 12px 2px", fontFamily: FONT_MONO, fontSize: 11, color: T.muted }}>
           REPETIR EN LAS SIGUIENTES
         </div>
         <div style={{ display: "flex", gap: 4, padding: "0 12px 6px" }}>
@@ -1012,288 +1139,6 @@ function MenuSemana({
   );
 }
 
-/* ------------------------------------------------------ editar fila / columna */
-
-type RiegoLargoInfo = {
-  ultimo: string | null;
-  proximo: string | null;
-  diasParaProximo: number | null;
-  frecuenciaDias: number;
-} | null;
-
-const CICLO_LARGO_DEFAULT = 15;
-
-/**
- * Dos secciones independientes, cada una con su propio guardado — no
- * comparten botón: 1) riego largo (próximo / ciclo en días), guarda vía
- * `onGuardarRiegoLargo`, nunca toca horas; 2) programación de horas por
- * patrón, guarda vía `onAplicar`, nunca toca riego largo.
- */
-function FilaEditarPopover({
-  bloque,
-  ficha,
-  horasNormales,
-  nSemanas,
-  onAplicar,
-  onGuardarRiegoLargo,
-  onCerrar,
-}: {
-  bloque: string;
-  ficha: RiegoLargoInfo;
-  horasNormales: number;
-  nSemanas: number;
-  onAplicar: (patron: (dia: number) => number | null) => void;
-  onGuardarRiegoLargo: (patch: RiegoLargoPatch) => void;
-  onCerrar: () => void;
-}) {
-  const [horas, setHoras] = useState(horasNormales);
-  const [modo, setModo] = useState<"frecuencia" | "dias">("frecuencia");
-  const [cada, setCada] = useState(2);
-  const [dias, setDias] = useState<boolean[]>([false, false, false, false, false, false, false]);
-  const NOM = ["L", "M", "M", "J", "V", "S", "D"];
-
-  const [proximoEdit, setProximoEdit] = useState(ficha?.proximo ?? "");
-  useEffect(() => setProximoEdit(ficha?.proximo ?? ""), [ficha?.proximo]);
-  const proximoCambio = proximoEdit !== (ficha?.proximo ?? "");
-
-  const [frecuenciaEdit, setFrecuenciaEdit] = useState(ficha?.frecuenciaDias ?? CICLO_LARGO_DEFAULT);
-  useEffect(() => setFrecuenciaEdit(ficha?.frecuenciaDias ?? CICLO_LARGO_DEFAULT), [ficha?.frecuenciaDias]);
-  const frecuenciaCambio = frecuenciaEdit !== (ficha?.frecuenciaDias ?? CICLO_LARGO_DEFAULT);
-
-  const largoCambio = proximoCambio || frecuenciaCambio;
-  const puedeGuardarLargo = frecuenciaCambio || (proximoCambio && proximoEdit !== "");
-
-  const guardarLargo = () => {
-    const patch: RiegoLargoPatch = {};
-    if (proximoCambio) patch.proximo = proximoEdit || null;
-    if (frecuenciaCambio) patch.frecuenciaDias = frecuenciaEdit;
-    onGuardarRiegoLargo(patch);
-  };
-  const deshacerLargo = () => {
-    setProximoEdit(ficha?.proximo ?? "");
-    setFrecuenciaEdit(ficha?.frecuenciaDias ?? CICLO_LARGO_DEFAULT);
-  };
-
-  const aplicar = () => {
-    if (modo === "frecuencia") onAplicar((d) => (d % Math.max(1, cada) === 0 ? horas : null));
-    else onAplicar((d) => (dias[d] ? horas : null));
-  };
-
-  return (
-    <div onClick={onCerrar} style={overlay}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...popoverCard, width: 300 }}>
-        <header style={popoverHead}>
-          <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: T.ink }}>{bloque}</span>
-          <button onClick={onCerrar} style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
-            <X size={16} />
-          </button>
-        </header>
-
-        {ficha && (
-          <div style={{ padding: "8px 14px", borderBottom: `1px solid ${T.lineSoft}`, fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted, display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 9, color: T.faint, letterSpacing: 0.4 }}>RIEGO LARGO</div>
-            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
-              {ficha.ultimo && <span>último {ficha.ultimo.slice(5)}</span>}
-              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                próximo
-                <input
-                  type="date"
-                  value={proximoEdit}
-                  onChange={(e) => setProximoEdit(e.target.value)}
-                  style={{
-                    fontFamily: FONT_MONO,
-                    fontSize: 10.5,
-                    color: (ficha.diasParaProximo ?? 1) < 0 ? T.alert : T.soil,
-                    border: `1px solid ${T.line}`,
-                    borderRadius: 3,
-                    padding: "2px 4px",
-                    background: T.bg,
-                  }}
-                />
-                {!proximoCambio && ficha.diasParaProximo != null &&
-                  (ficha.diasParaProximo < 0 ? `(vencido ${-ficha.diasParaProximo}d)` : `(en ${ficha.diasParaProximo}d)`)}
-              </span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              cada
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={frecuenciaEdit}
-                onChange={(e) => setFrecuenciaEdit(Math.max(1, Math.round(Number(e.target.value) || CICLO_LARGO_DEFAULT)))}
-                style={{
-                  width: 40,
-                  fontFamily: FONT_MONO,
-                  fontSize: 10.5,
-                  color: T.ink,
-                  border: `1px solid ${T.line}`,
-                  borderRadius: 3,
-                  padding: "2px 4px",
-                  textAlign: "center",
-                  background: T.bg,
-                }}
-              />
-              días (default {CICLO_LARGO_DEFAULT})
-            </div>
-            {largoCambio && (
-              <div style={{ display: "flex", gap: 10 }}>
-                <button
-                  onClick={guardarLargo}
-                  disabled={!puedeGuardarLargo}
-                  style={{
-                    fontFamily: FONT_MONO,
-                    fontSize: 10,
-                    fontWeight: 600,
-                    color: "#fff",
-                    background: puedeGuardarLargo ? T.crop : T.faint,
-                    border: "none",
-                    borderRadius: 3,
-                    padding: "3px 10px",
-                    cursor: puedeGuardarLargo ? "pointer" : "not-allowed",
-                  }}
-                >
-                  guardar riego largo
-                </button>
-                <button
-                  onClick={deshacerLargo}
-                  style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.faint, background: "none", border: "none", cursor: "pointer" }}
-                >
-                  deshacer
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div style={{ padding: "12px 14px" }}>
-          <div style={{ fontFamily: FONT_MONO, fontSize: 9, color: T.faint, letterSpacing: 0.4, marginBottom: 8 }}>
-            PROGRAMACIÓN DE HORAS
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.muted }}>HORAS</span>
-            <input
-              type="number"
-              step={0.5}
-              min={0}
-              value={horas}
-              onChange={(e) => setHoras(Math.max(0, Number(e.target.value.replace(",", "."))))}
-              style={{
-                width: 60,
-                fontFamily: FONT_MONO,
-                fontSize: 12,
-                border: `1px solid ${T.line}`,
-                borderRadius: 3,
-                padding: "4px 6px",
-                textAlign: "center",
-              }}
-            />
-          </div>
-
-          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-            <button onClick={() => setModo("frecuencia")} style={segBtn(modo === "frecuencia")}>
-              cada N días
-            </button>
-            <button onClick={() => setModo("dias")} style={segBtn(modo === "dias")}>
-              días fijos
-            </button>
-          </div>
-
-          {modo === "frecuencia" ? (
-            <div style={{ display: "flex", gap: 5 }}>
-              {[1, 2, 3, 4].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setCada(n)}
-                  style={{
-                    flex: 1,
-                    fontFamily: FONT_MONO,
-                    fontSize: 12,
-                    color: cada === n ? "#fff" : T.inkSoft,
-                    background: cada === n ? T.crop : T.bg,
-                    border: `1px solid ${cada === n ? T.crop : T.line}`,
-                    borderRadius: 3,
-                    padding: "6px 0",
-                    cursor: "pointer",
-                  }}
-                >
-                  {n}d
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div style={{ display: "flex", gap: 4 }}>
-              {NOM.map((n, d) => (
-                <button
-                  key={d}
-                  onClick={() => setDias((prev) => prev.map((x, i) => (i === d ? !x : x)))}
-                  style={{
-                    flex: 1,
-                    fontFamily: FONT_MONO,
-                    fontSize: 11,
-                    color: dias[d] ? "#fff" : T.inkSoft,
-                    background: dias[d] ? T.crop : T.bg,
-                    border: `1px solid ${dias[d] ? T.crop : T.line}`,
-                    borderRadius: 3,
-                    padding: "6px 0",
-                    cursor: "pointer",
-                  }}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.faint, margin: "10px 0 0" }}>
-            Se aplica a este bloque en las {nSemanas === 1 ? "semana visible" : `${nSemanas} semanas visibles`}. No pisa riegos ya registrados.
-          </p>
-        </div>
-
-        <footer style={{ ...popoverFoot, justifyContent: "space-between" }}>
-          <button
-            onClick={() => onAplicar(() => null)}
-            style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.faint, background: "none", border: "none", cursor: "pointer" }}
-          >
-            vaciar fila
-          </button>
-          <button
-            onClick={aplicar}
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: 11,
-              fontWeight: 600,
-              color: "#fff",
-              background: T.crop,
-              border: "none",
-              borderRadius: 3,
-              padding: "6px 14px",
-              cursor: "pointer",
-            }}
-          >
-            aplicar
-          </button>
-        </footer>
-      </div>
-    </div>
-  );
-}
-
-
-function segBtn(activo: boolean): React.CSSProperties {
-  return {
-    flex: 1,
-    fontFamily: FONT_MONO,
-    fontSize: 10.5,
-    color: activo ? T.crop : T.inkSoft,
-    background: activo ? T.cropSoft : T.bg,
-    border: `1px solid ${activo ? T.crop : T.line}`,
-    borderRadius: 3,
-    padding: "6px 4px",
-    cursor: "pointer",
-  };
-}
-
 /* ------------------------------------------------------------------- piezas */
 
 function NavBtn({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
@@ -1320,10 +1165,9 @@ function BtnAccion({
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        fontFamily: FONT_MONO,
-        fontSize: 11,
+        fontFamily: FONT_SANS,
+        fontSize: 12,
         fontWeight: 500,
-        letterSpacing: 0.2,
         color: activo ? T.crop : T.inkSoft,
         background: activo ? T.cropSoft : T.surface,
         border: `1px solid ${activo ? T.crop : T.line}`,
@@ -1358,16 +1202,107 @@ function SectorFila({
             background: T.bgDeep,
             borderTop: `1px solid ${T.line}`,
             borderBottom: `1px solid ${T.lineSoft}`,
-            padding: "4px 12px",
+            padding: "6px 12px",
           }}
         >
-          <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: 0.8, color: T.inkSoft }}>
-            SECTOR {sector}
+          {/* pegado a la izquierda: el nombre del sector no se pierde al desplazar las semanas */}
+          <span
+            style={{
+              position: "sticky",
+              left: 12,
+              display: "inline-block",
+              fontFamily: FONT_SANS,
+              fontSize: 12,
+              fontWeight: 600,
+              color: T.inkSoft,
+            }}
+          >
+            Sector {sector}
           </span>
         </td>
       </tr>
       {children}
     </>
+  );
+}
+
+/** Reposición de un bloque en la semana: barra con la zona meta, % y días regados. */
+function CeldaReposicion({
+  pct,
+  dias,
+  lluvia,
+  medidas,
+}: {
+  pct: number;
+  dias: number;
+  lluvia: number;
+  medidas: MedidasGrilla;
+}) {
+  const { color } = toneReposicion(pct);
+  const { desde, hasta, tope } = META_REPOSICION;
+  const marca: React.CSSProperties = { position: "absolute", top: 0, bottom: 0, width: 1, background: "rgba(21,33,63,0.4)" };
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+      <div
+        title={`Meta: ${desde}% a ${hasta}%`}
+        style={{
+          position: "relative",
+          width: medidas.barraRep,
+          height: 8,
+          borderRadius: 4,
+          background: T.bgDeep,
+          overflow: "hidden",
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: `${(desde / tope) * 100}%`,
+            width: `${((hasta - desde) / tope) * 100}%`,
+            background: "rgba(46,122,71,0.24)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            width: `${(Math.max(0, Math.min(tope, pct)) / tope) * 100}%`,
+            background: color,
+            borderRadius: 4,
+          }}
+        />
+        <div style={{ ...marca, left: `${(desde / tope) * 100}%` }} />
+        <div style={{ ...marca, left: `${(hasta / tope) * 100}%` }} />
+      </div>
+      <span
+        style={{
+          fontFamily: FONT_MONO,
+          fontSize: medidas.fuenteCelda,
+          fontWeight: 600,
+          color,
+          fontVariantNumeric: "tabular-nums",
+          width: 40,
+          textAlign: "right",
+          flexShrink: 0,
+        }}
+      >
+        {Math.round(pct)}%
+      </span>
+      <span style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: T.muted }}>
+        {dias > 0 ? `${dias} ${dias === 1 ? "día" : "días"}` : ""}
+        {lluvia > 0 && (
+          <span title="Lluvia de la semana" style={{ color: T.water, marginLeft: 6, whiteSpace: "nowrap" }}>
+            <Droplet size={11} style={{ verticalAlign: -1, marginRight: 2 }} />
+            {lluvia.toLocaleString("es-CL")} mm
+          </span>
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -1385,8 +1320,10 @@ function AutoPopover({
   onVaciarRango,
   generando,
   error,
+  movil,
   onCerrar,
 }: {
+  movil: boolean;
   modo: ModoAuto;
   setModo: (m: ModoAuto) => void;
   frecuenciaDias: number;
@@ -1424,14 +1361,15 @@ function AutoPopover({
 
   return (
     <>
-      <div onClick={onCerrar} style={{ position: "fixed", inset: 0, zIndex: 20 }} />
+      <div onClick={onCerrar} style={{ position: "fixed", inset: 0, zIndex: 40, background: movil ? VELO : undefined }} />
       <div
+        className={movil ? "hoja-movil" : undefined}
         style={{
-          position: "absolute",
-          top: "calc(100% + 6px)",
-          right: 0,
-          zIndex: 21,
-          width: esFrec ? 340 : 264,
+          // en teléfono no cuelga del botón (se saldría de la pantalla): hoja centrada
+          ...(movil
+            ? { position: "fixed", top: 64, left: 12, right: 12, maxHeight: "calc(100dvh - 80px)", overflowY: "auto" }
+            : { position: "absolute", top: "calc(100% + 6px)", right: 0, width: esFrec ? 340 : 264 }),
+          zIndex: 41,
           background: T.surface,
           border: `1px solid ${T.line}`,
           borderRadius: 5,
@@ -1495,14 +1433,14 @@ function AutoPopover({
               <span style={{ display: "flex", gap: 10 }}>
                 <button
                   onClick={() => setBloquesSel(new Set())}
-                  style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: T.water, background: "none", border: "none", cursor: "pointer" }}
+                  style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.water, background: "none", border: "none", cursor: "pointer" }}
                 >
                   todos
                 </button>
                 <button
                   onClick={() => setConfirmarVaciar(true)}
                   title="borra lo planificado (no lo ya registrado) en el rango y bloques de arriba"
-                  style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: T.alert, background: "none", border: "none", cursor: "pointer" }}
+                  style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.alert, background: "none", border: "none", cursor: "pointer" }}
                 >
                   eliminar planificado
                 </button>
@@ -1517,7 +1455,7 @@ function AutoPopover({
                   padding: 8,
                   marginBottom: 10,
                   fontFamily: FONT_SANS,
-                  fontSize: 10.5,
+                  fontSize: 11,
                   color: T.ink,
                 }}
               >
@@ -1527,7 +1465,7 @@ function AutoPopover({
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button
                     onClick={() => setConfirmarVaciar(false)}
-                    style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.faint, background: "none", border: "none", cursor: "pointer" }}
+                    style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.faint, background: "none", border: "none", cursor: "pointer" }}
                   >
                     cancelar
                   </button>
@@ -1538,7 +1476,7 @@ function AutoPopover({
                     }}
                     style={{
                       fontFamily: FONT_MONO,
-                      fontSize: 10,
+                      fontSize: 11,
                       fontWeight: 600,
                       color: "#fff",
                       background: T.alert,
@@ -1562,7 +1500,7 @@ function AutoPopover({
                       onClick={() => toggleSector(g)}
                       style={{
                         fontFamily: FONT_MONO,
-                        fontSize: 9.5,
+                        fontSize: 11,
                         fontWeight: 600,
                         letterSpacing: 0.5,
                         color: todos ? T.crop : T.muted,
@@ -1581,7 +1519,7 @@ function AutoPopover({
                           onClick={() => toggle(b.id)}
                           style={{
                             fontFamily: FONT_MONO,
-                            fontSize: 10,
+                            fontSize: 11,
                             color: activo(b.id) ? T.ink : T.faint,
                             background: activo(b.id) ? T.cropSoft : T.bg,
                             border: `1px solid ${activo(b.id) ? T.crop : T.line}`,
@@ -1606,13 +1544,13 @@ function AutoPopover({
           </p>
         )}
 
-        <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.faint, margin: "0 0 10px" }}>
+        <p style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.faint, margin: "0 0 10px" }}>
           Conserva los riegos ya registrados; si hay celdas escritas a mano, pregunta antes de
           reemplazarlas.
         </p>
 
         {error && (
-          <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.alert, margin: "0 0 10px" }}>{error}</p>
+          <p style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.alert, margin: "0 0 10px" }}>{error}</p>
         )}
 
         <button
@@ -1653,7 +1591,7 @@ function OpcionModo({
       style={{
         flex: 1,
         fontFamily: FONT_MONO,
-        fontSize: 10.5,
+        fontSize: 11,
         color: activo ? T.crop : T.inkSoft,
         background: activo ? T.cropSoft : T.bg,
         border: `1px solid ${activo ? T.crop : T.line}`,
@@ -1664,103 +1602,6 @@ function OpcionModo({
     >
       {children}
     </button>
-  );
-}
-
-function AnotacionPopover({
-  bloque,
-  fecha,
-  valor,
-  onGuardar,
-  onCerrar,
-}: {
-  bloque: string;
-  fecha: string;
-  valor: AnotacionCelda;
-  onGuardar: (a: AnotacionCelda) => void;
-  onCerrar: () => void;
-}) {
-  const [color, setColor] = useState<ColorCelda | null>(valor.color);
-  const [nota, setNota] = useState(valor.nota);
-  const { dia, num } = etiquetaDiaCorta(fecha);
-
-  return (
-    <div onClick={onCerrar} style={overlay}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...popoverCard, width: 280 }}>
-        <header style={popoverHead}>
-          <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: T.ink }}>
-            {bloque} · {dia} {num}
-          </span>
-          <button onClick={onCerrar} style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
-            <X size={16} />
-          </button>
-        </header>
-
-        <div style={{ padding: "12px 14px" }}>
-          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            {COLORES_CELDA.map((c) => (
-              <button
-                key={c}
-                onClick={() => setColor((prev) => (prev === c ? null : c))}
-                title={c}
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 999,
-                  background: COLOR_CELDA[c].bg,
-                  border: `2px solid ${color === c ? COLOR_CELDA[c].borde : "transparent"}`,
-                  boxShadow: `inset 0 0 0 1px ${COLOR_CELDA[c].borde}`,
-                  cursor: "pointer",
-                }}
-              />
-            ))}
-          </div>
-          <textarea
-            value={nota}
-            onChange={(e) => setNota(e.target.value)}
-            placeholder="nota (aparece al pasar el cursor)"
-            rows={3}
-            autoFocus
-            style={{
-              width: "100%",
-              resize: "vertical",
-              fontFamily: FONT_SANS,
-              fontSize: 12,
-              color: T.ink,
-              border: `1px solid ${T.line}`,
-              borderRadius: 3,
-              padding: "7px 8px",
-              boxSizing: "border-box",
-            }}
-          />
-        </div>
-
-        <footer style={{ ...popoverFoot, justifyContent: "space-between" }}>
-          <button
-            onClick={() => onGuardar({ color: null, nota: "" })}
-            style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.faint, background: "none", border: "none", cursor: "pointer" }}
-          >
-            limpiar
-          </button>
-          <button
-            onClick={() => onGuardar({ color, nota })}
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: 11,
-              fontWeight: 600,
-              color: "#fff",
-              background: T.crop,
-              border: "none",
-              borderRadius: 3,
-              padding: "6px 14px",
-              cursor: "pointer",
-            }}
-          >
-            listo
-          </button>
-        </footer>
-      </div>
-    </div>
   );
 }
 
@@ -1841,17 +1682,17 @@ function AyudaContextualPie({ campoId, mes }: { campoId: string; mes: number }) 
   };
 
   return (
-    <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+    <div className="rejilla-movil" style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
       {items.map((it) => (
         <div key={it.zona} style={{ background: T.surface, border: `1px solid ${T.line}`, borderRadius: 4, padding: "10px 13px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10, fontWeight: 600, letterSpacing: 0.6, color: T.inkSoft }}>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 11, fontWeight: 600, letterSpacing: 0.6, color: T.inkSoft }}>
               {it.zona} · {NOM_MES[mes - 1].toUpperCase()}
             </span>
             {soloLectura ? null : editar === it.zona ? (
               <button
                 onClick={() => guardar(it)}
-                style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.crop, background: "none", border: "none", cursor: "pointer" }}
+                style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.crop, background: "none", border: "none", cursor: "pointer" }}
               >
                 guardar
               </button>
@@ -1861,7 +1702,7 @@ function AyudaContextualPie({ campoId, mes }: { campoId: string; mes: number }) 
                   setEditar(it.zona);
                   setBorrador(it.texto);
                 }}
-                style={{ fontFamily: FONT_MONO, fontSize: 10, color: T.water, background: "none", border: "none", cursor: "pointer" }}
+                style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.water, background: "none", border: "none", cursor: "pointer" }}
               >
                 editar
               </button>
@@ -1897,6 +1738,7 @@ function AyudaContextualPie({ campoId, mes }: { campoId: string; mes: number }) 
 }
 
 function NumCell({
+  etiqueta,
   value,
   onChange,
   r,
@@ -1904,8 +1746,11 @@ function NumCell({
   step,
   placeholder,
   emphasize,
-  origen,
+  tono,
+  medidas,
 }: {
+  /** Nombre accesible de la celda: "6001P, vie 9 oct". */
+  etiqueta: string;
   value: number | null;
   onChange: (n: number | null) => void;
   r: number;
@@ -1913,11 +1758,16 @@ function NumCell({
   step: number;
   placeholder?: string;
   emphasize?: boolean;
-  origen?: OrigenCelda | null;
+  /** Celda de horas de riego: relleno según las horas (ver `tonoCelda`). Sin esto, celda de clima. */
+  tono?: TonoCelda;
+  medidas?: MedidasGrilla;
 }) {
   const { soloLectura } = useCampo();
+  const riego = tono && medidas ? { tono, medidas } : null;
   return (
     <input
+      className="grilla-num"
+      aria-label={etiqueta}
       readOnly={soloLectura}
       type="number"
       inputMode="decimal"
@@ -1933,17 +1783,21 @@ function NumCell({
         onChange(v === "" ? null : Math.max(0, Number(v.replace(",", "."))));
       }}
       style={{
+        display: "block",
         width: "100%",
+        boxSizing: "border-box",
+        // alto de la fila menos el aire de la celda y su línea inferior
+        height: riego ? riego.medidas.altoFila - 2 * riego.medidas.margenCelda - 1 : undefined,
         border: "none",
-        outline: "none",
-        background: "transparent",
+        borderRadius: riego ? riego.medidas.radioCelda : 0,
+        background: riego?.tono.fondo ?? "transparent",
+        boxShadow: riego?.tono.contorno ? `inset 0 0 0 1.5px ${riego.tono.contorno}` : undefined,
         textAlign: "center",
         fontFamily: FONT_MONO,
-        fontSize: 12,
-        fontWeight: emphasize ? 600 : 400,
-        fontStyle: origen === "auto" ? "italic" : "normal",
-        color: value == null ? T.faint : origen === "auto" ? T.inkSoft : emphasize ? T.water : T.ink,
-        padding: "6px 2px",
+        fontSize: riego ? riego.medidas.fuenteCelda : 12,
+        fontWeight: emphasize ? 600 : riego ? 500 : 400,
+        color: riego ? riego.tono.texto : value == null ? T.faint : T.inkSoft,
+        padding: riego ? "0 2px" : "6px 2px",
         fontVariantNumeric: "tabular-nums",
         // sin flechas de spinner — a este ancho le comen espacio al número
         MozAppearance: "textfield",
@@ -1971,7 +1825,10 @@ const grilla: React.CSSProperties = {
   overflow: "auto",
   // acota el alto: así la barra de scroll horizontal queda siempre a la vista
   // (no al final de una tabla de 2000px). La cabecera se pega arriba (sticky).
-  maxHeight: "calc(100vh - 210px)",
+  maxHeight: ALTO_GRILLA,
+  // comparte la fila con el panel del bloque: toma el ancho que quede
+  flex: 1,
+  minWidth: 0,
 };
 const navBtn: React.CSSProperties = {
   display: "grid",
@@ -1986,7 +1843,7 @@ const navBtn: React.CSSProperties = {
 };
 const rotulo: React.CSSProperties = {
   fontFamily: FONT_MONO,
-  fontSize: 10,
+  fontSize: 11,
   letterSpacing: 0.5,
   color: T.muted,
   marginBottom: 6,
@@ -1994,7 +1851,7 @@ const rotulo: React.CSSProperties = {
 const inputFecha: React.CSSProperties = {
   flex: 1,
   fontFamily: FONT_MONO,
-  fontSize: 10.5,
+  fontSize: 11,
   color: T.ink,
   background: T.bg,
   border: `1px solid ${T.line}`,
@@ -2018,13 +1875,6 @@ const popoverCard: React.CSSProperties = {
   boxShadow: "0 20px 50px rgba(21,33,63,0.25)",
   overflow: "hidden",
 };
-const popoverHead: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  padding: "10px 14px",
-  borderBottom: `1px solid ${T.lineSoft}`,
-};
 const popoverFoot: React.CSSProperties = {
   display: "flex",
   alignItems: "center",
@@ -2032,11 +1882,10 @@ const popoverFoot: React.CSSProperties = {
   borderTop: `1px solid ${T.lineSoft}`,
 };
 const thBase: React.CSSProperties = {
-  fontFamily: FONT_MONO,
-  fontSize: 10,
+  fontFamily: FONT_SANS,
+  fontSize: 11.5,
   fontWeight: 500,
-  letterSpacing: 0.4,
-  textTransform: "uppercase",
+  lineHeight: 1.25,
   color: T.muted,
   textAlign: "center",
   padding: "7px 4px",
@@ -2053,17 +1902,40 @@ const stickyL: React.CSSProperties = {
 };
 const tdClima: React.CSSProperties = {
   fontFamily: FONT_MONO,
-  fontSize: 11,
+  fontSize: 12,
   textAlign: "center",
   padding: 0,
-  background: T.surface,
+};
+/** Rótulo de una fila de clima (columna fija de la izquierda). */
+const rotuloClima: React.CSSProperties = {
+  fontFamily: FONT_SANS,
+  fontSize: 11.5,
+  textAlign: "left",
+  paddingLeft: 12,
+  color: T.muted,
+};
+/** Celda de la columna de reposición en una fila de clima. */
+const notaClima: React.CSSProperties = {
+  fontFamily: FONT_SANS,
+  fontSize: 11.5,
+  textAlign: "left",
+  paddingLeft: 12,
+  color: T.muted,
+  backgroundColor: T.surface,
+  borderLeft: `1px solid ${T.lineSoft}`,
 };
 const tdBloque: React.CSSProperties = {
-  padding: "0 10px",
-  borderBottom: `1px solid ${T.lineSoft}`,
+  padding: 0,
+  boxSizing: "border-box",
+  borderBottom: `1px solid ${T.line}`,
   whiteSpace: "nowrap",
 };
+/** Línea que cierra cada celda por la izquierda; más marcada entre semanas. */
+const bordeIzq = (semana: number, dia: number): string =>
+  semana > 0 && dia === 0 ? `2px solid ${LINEA_SEMANA}` : `1px solid ${T.line}`;
 const tdCell: React.CSSProperties = {
   padding: 0,
-  borderBottom: `1px solid ${T.lineSoft}`,
+  // el alto de la fila incluye el aire de la celda y su línea
+  boxSizing: "border-box",
+  borderBottom: `1px solid ${T.line}`,
 };

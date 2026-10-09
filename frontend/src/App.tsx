@@ -28,10 +28,11 @@ function Contenido({ modulo }: { modulo: ModuloId }) {
   }
 }
 
-function Layout() {
+/** Menú + módulo activo. En teléfono el menú pasa arriba (ver `Sidebar` y `.app-marco`). */
+export function Layout() {
   const [modulo, setModulo] = useState<ModuloId>("planificacion");
   return (
-    <div style={{ display: "flex" }}>
+    <div className="app-marco">
       <Sidebar activo={modulo} onNavegar={setModulo} />
       <Contenido modulo={modulo} />
     </div>

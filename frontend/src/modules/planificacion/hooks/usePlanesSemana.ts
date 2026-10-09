@@ -31,6 +31,11 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
   const planesRef = useRef(planes);
   planesRef.current = planes;
 
+  // Cambios que el servidor no confirmó: se conservan en pantalla, se avisa y se reintentan.
+  const [errorGuardado, setErrorGuardado] = useState<string | null>(null);
+  const pendientes = useRef<Set<string>>(new Set());
+  const MENSAJE_ERROR = 'No se pudo guardar. Tus cambios siguen en pantalla y se reintentan solos.';
+
   const planesQ = useAsync(
     () => Promise.all(semanas.map((s) => api.planSemana(campoId, s.lunes))),
     [campoId, clavesSemanas],
@@ -42,15 +47,30 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
 
   // ---- guardado por semana (debounce + flush) ----
   const timers = useRef<Map<string, number>>(new Map());
+  /** Guarda una semana. Si falla, queda pendiente y se avisa; nunca se descarta en silencio. */
+  const persistir = useCallback(
+    async (lunes: string, plan?: PlanSemana) => {
+      const p = plan ?? planesRef.current[lunes];
+      if (!p || soloLectura) return;
+      try {
+        const g = await api.guardarPlan(campoId, aInput(p));
+        pendientes.current.delete(lunes);
+        if (pendientes.current.size === 0) setErrorGuardado(null);
+        setPlanes((cur) => (cur[lunes] ? { ...cur, [lunes]: { ...cur[lunes], guardado: g.guardado } } : cur));
+      } catch {
+        pendientes.current.add(lunes);
+        setErrorGuardado(MENSAJE_ERROR);
+      }
+    },
+    [campoId, soloLectura],
+  );
+
   const guardarAhora = useCallback(
     async (lunes: string) => {
       window.clearTimeout(timers.current.get(lunes));
-      const p = planesRef.current[lunes];
-      if (!p || soloLectura) return;
-      const g = await api.guardarPlan(campoId, aInput(p));
-      setPlanes((cur) => (cur[lunes] ? { ...cur, [lunes]: { ...cur[lunes], guardado: g.guardado } } : cur));
+      await persistir(lunes);
     },
-    [campoId, soloLectura],
+    [persistir],
   );
 
   // ---- deshacer (Ctrl+Z) ----
@@ -73,12 +93,12 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
         window.clearTimeout(timers.current.get(lunes));
         timers.current.set(
           lunes,
-          window.setTimeout(() => void api.guardarPlan(campoId, aInput(next)), 500),
+          window.setTimeout(() => void persistir(lunes, next), 500),
         );
         return { ...cur, [lunes]: next };
       });
     },
-    [campoId, soloLectura],
+    [persistir, soloLectura],
   );
 
   const deshacer = useCallback(
@@ -92,10 +112,31 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
       // con el valor de antes de deshacer.
       window.clearTimeout(timers.current.get(lunes));
       setPlanes((cur) => ({ ...cur, [lunes]: prev }));
-      void api.guardarPlan(campoId, aInput(prev));
+      void persistir(lunes, prev);
     },
-    [campoId, soloLectura],
+    [persistir, soloLectura],
   );
+
+  const reintentar = useCallback(() => {
+    for (const lunes of [...pendientes.current]) void persistir(lunes);
+  }, [persistir]);
+
+  useEffect(() => {
+    const cada15s = window.setInterval(() => {
+      if (pendientes.current.size > 0) reintentar();
+    }, 15_000);
+    const alVolverLaRed = () => reintentar();
+    const antesDeSalir = (e: BeforeUnloadEvent) => {
+      if (pendientes.current.size > 0) e.preventDefault();
+    };
+    window.addEventListener('online', alVolverLaRed);
+    window.addEventListener('beforeunload', antesDeSalir);
+    return () => {
+      window.clearInterval(cada15s);
+      window.removeEventListener('online', alVolverLaRed);
+      window.removeEventListener('beforeunload', antesDeSalir);
+    };
+  }, [reintentar]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -193,8 +234,15 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
         // cada semana; se deja tal cual estaba en el destino.
         horasDisponiblesPorSector: datosDestino.horasDisponiblesPorSector,
       };
-      const g = await api.guardarPlan(campoId, input);
-      setPlanes((cur) => (cur[destino] ? { ...cur, [destino]: g } : cur));
+      try {
+        const g = await api.guardarPlan(campoId, input);
+        pendientes.current.delete(destino);
+        if (pendientes.current.size === 0) setErrorGuardado(null);
+        setPlanes((cur) => (cur[destino] ? { ...cur, [destino]: g } : cur));
+      } catch {
+        pendientes.current.add(destino);
+        setErrorGuardado(MENSAJE_ERROR);
+      }
     }
   };
 
@@ -250,6 +298,8 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
     planesRef,
     cargando,
     guardarAhora,
+    errorGuardado,
+    reintentar,
     actualizar,
     deshacer,
     setHora,

@@ -21,3 +21,6 @@ dist-ssr/
 # prisma
 backend/prisma/*.db
 backups/
+
+# demo publica (registros, link y PIDs de scripts/demo-publica.ps1)
+.demo/

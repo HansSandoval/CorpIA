@@ -13,6 +13,7 @@ import { ConflictException, Injectable, Logger } from "@nestjs/common";
 import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
+import { nuevoEstadoPostgres, postgresDisponible } from "../lib/persistencia";
 import type { RiegoLargoOverrideValor } from "../datos/calculos";
 import type {
   AnotacionCelda,
@@ -69,21 +70,12 @@ const horasDisponibles = (v: unknown): Record<string, (number | null)[]> => {
 @Injectable()
 export class PlanStore {
   private readonly log = new Logger(PlanStore.name);
-  private prismaOk: boolean | null = null;
+  private readonly estado = nuevoEstadoPostgres();
 
   constructor(private readonly prisma: PrismaService) {}
 
-  private async conPrisma(): Promise<boolean> {
-    if (this.prismaOk !== null) return this.prismaOk;
-    try {
-      await this.prisma.$queryRaw`SELECT 1`;
-      this.prismaOk = true;
-      this.log.log("Planificación: persistiendo en Postgres");
-    } catch {
-      this.prismaOk = false;
-      this.log.log("Planificación: persistiendo en archivo (.data/) — sin Postgres");
-    }
-    return this.prismaOk;
+  private conPrisma(): Promise<boolean> {
+    return postgresDisponible(this.prisma, this.estado, this.log, 'Planificación');
   }
 
   /** UUID del campo a partir de su código estable (ej. "la-redonda"). */

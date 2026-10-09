@@ -1,17 +1,10 @@
 /**
- * Logo de Córpora Agrícola para el encabezado de "Programación diaria" (en
- * pantalla y en las descargas). Busca primero un PNG real en `public/`
- * (`/corpora-agricola-logo.png` — reemplázalo ahí con el archivo oficial) y
- * si no existe cae a la versión SVG recreada (`/corpora-agricola-logo.svg`).
- * Los exports (xlsx/pdf) necesitan bytes raster, así que si el resultado es
- * SVG se rasteriza una vez a PNG vía canvas.
- *
- * Nota: en dev, Vite sirve `index.html` (200, text/html) para cualquier ruta
- * de `public/` que no exista — por eso no alcanza con mirar `res.ok`, hay
- * que confirmar el content-type.
+ * Logo oficial de Córpora Agrícola (`public/corpora-agricola-logo.png`, fondo
+ * blanco, 640×240). Se usa en el login, el menú lateral y la programación
+ * diaria (en pantalla y en las descargas xlsx/pdf). El correo del resumen usa
+ * su propia copia en `backend/assets/logo-corpora.png`.
  */
-export const LOGO_SRC_PNG = "/corpora-agricola-logo.png";
-export const LOGO_SRC_SVG = "/corpora-agricola-logo.svg";
+export const LOGO_SRC = "/corpora-agricola-logo.png";
 
 export interface LogoPng {
   dataUrl: string;
@@ -19,23 +12,9 @@ export interface LogoPng {
   height: number;
 }
 
-async function esImagenReal(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return false;
-    return (res.headers.get("content-type") ?? "").startsWith("image/");
-  } catch {
-    return false;
-  }
-}
-
-let urlCache: Promise<string> | null = null;
-/** La URL del logo a usar (PNG real si existe, si no el SVG recreado). Para `<img src>`. */
+/** La URL del logo para `<img src>` (asíncrona por compatibilidad con quien ya la usa). */
 export function logoUrl(): Promise<string> {
-  if (!urlCache) {
-    urlCache = (async () => ((await esImagenReal(LOGO_SRC_PNG)) ? LOGO_SRC_PNG : LOGO_SRC_SVG))();
-  }
-  return urlCache;
+  return Promise.resolve(LOGO_SRC);
 }
 
 function cargarImagen(url: string): Promise<HTMLImageElement> {
@@ -48,15 +27,14 @@ function cargarImagen(url: string): Promise<HTMLImageElement> {
 }
 
 let pngCache: Promise<LogoPng | null> | null = null;
-/** PNG del logo (data URL) listo para `exceljs`/`jsPDF`, o null si no hay ninguno disponible. */
+/** PNG del logo (data URL) listo para `exceljs`/`jsPDF`, o null si no se pudo cargar. */
 export function logoPng(): Promise<LogoPng | null> {
   if (!pngCache) {
     pngCache = (async () => {
       try {
-        const url = await logoUrl();
-        const img = await cargarImagen(url);
-        const w = img.naturalWidth || 400;
-        const h = img.naturalHeight || 290;
+        const img = await cargarImagen(LOGO_SRC);
+        const w = img.naturalWidth || 640;
+        const h = img.naturalHeight || 240;
         const canvas = document.createElement("canvas");
         canvas.width = w;
         canvas.height = h;

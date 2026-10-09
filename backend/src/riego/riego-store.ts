@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
 import type { FuenteRegistro } from "../contracts";
+import { nuevoEstadoPostgres, postgresDisponible } from "../lib/persistencia";
 
 export interface RegistroGuardado {
   bloqueId: string; // código
@@ -28,20 +29,12 @@ const claveArchivo = (s: string) => s.replace(/[^\w.-]/g, "_");
 @Injectable()
 export class RiegoStore {
   private readonly log = new Logger(RiegoStore.name);
-  private prismaOk: boolean | null = null;
+  private readonly estado = nuevoEstadoPostgres();
 
   constructor(private readonly prisma: PrismaService) {}
 
-  private async conPrisma(): Promise<boolean> {
-    if (this.prismaOk !== null) return this.prismaOk;
-    try {
-      await this.prisma.$queryRaw`SELECT 1`;
-      this.prismaOk = true;
-    } catch {
-      this.prismaOk = false;
-      this.log.log("Registro de riego: persistiendo en archivo (.data/) — sin Postgres");
-    }
-    return this.prismaOk;
+  private conPrisma(): Promise<boolean> {
+    return postgresDisponible(this.prisma, this.estado, this.log, 'Registro de riego');
   }
 
   private async campoUuid(campoId: string): Promise<string | null> {

@@ -152,3 +152,17 @@ El riego simulado no puede guardarse: el tipo de `registro_riego.fuente` lo excl
 - `nodemailer` (alta): mitigado porque los destinatarios se validan como correo simple (sin nombres ni comillas) y no se usa `envelope`. Recomendado subir a la versión actual.
 - `@nestjs/*` 10 → 12 (alta/moderada, vía `body-parser`, `multer`): no se usan subidas de archivos; límite de cuerpo activo. Planificar la actualización de Nest.
 - `xlsx` en el frontend (alta, sin arreglo en npm): solo se usa para leer/exportar planillas propias; no abrir archivos de terceros con él. Evaluar reemplazo por `exceljs` (ya instalado).
+
+## 8. Ajustes de persistencia y producción (09-10-2026)
+
+| Hallazgo | Riesgo | Corrección |
+|---|---|---|
+| Planes, programa diario y riego real caían a archivos en `.data/` si no había base, y ese fallo quedaba fijo hasta reiniciar | En un contenedor, esos archivos se pierden al redesplegar: planes guardados sin aviso | `lib/persistencia.ts`: en producción no hay respaldo en archivo; sin base responde **503**. En desarrollo se reintenta la conexión en cada llamada. Pruebas en `persistencia.spec.ts`. |
+| El guardado automático de planificación fallaba en silencio | Se veía "guardado" y no lo estaba | Los cambios no confirmados quedan pendientes, aviso con botón **Reintentar**, reintento cada 15 s y al volver la red, y aviso antes de cerrar la página con cambios sin guardar. |
+| Un build de producción sin variables usaba datos locales del navegador | Planes guardados solo en el equipo de quien usa la app | Producción usa la API por defecto (`.env.production`); los datos locales requieren `VITE_USE_MOCK=true` explícito. |
+| Un build sin variables apuntaba a `localhost:3000` | En cada navegador la app llamaba a su propio equipo | La API va por `/api` (mismo dominio, detrás de nginx) salvo en desarrollo. |
+| Sin respaldos | Pérdida total ante un fallo del disco | `backend/scripts/respaldo-db.mjs`: `pg_dump` comprimido, verificado con `pg_restore --list`, retención 30 días. Probado: restaurado en una base temporal y los conteos coinciden con la base real. Falta programarlo (Programador de tareas o cron). |
+| `docker-compose` usaba Postgres 16; el desarrollo usa 17 | Migraciones probadas en 17, desplegadas en otra versión | Compose a `postgres:17`. |
+| Sin chequeo de salud | Un contenedor caído no se detecta | `GET /salud` (público, sin datos) y `HEALTHCHECK` en el Dockerfile. |
+
+**Pendiente antes de producción** (ver sección 5): programar el respaldo diario, configurar SMTP, definir si se migran los datos reales o se parte limpio, y ocultar Riego/Resumen/Clima si la salida es solo planificación.

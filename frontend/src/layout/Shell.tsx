@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { FONT_DISPLAY, FONT_MONO, T } from "@/design/tokens";
 import { useCampo } from "@/context/CampoProvider";
+import { useEsMovil } from "@/lib/usePantalla";
 
 export function Shell({
   titulo,
@@ -16,12 +17,13 @@ export function Shell({
 }) {
   const { campo, bloques, soloLectura } = useCampo();
   const superficie = bloques.reduce((a, b) => a + (b.superficieHa ?? 0), 0);
+  const esMovil = useEsMovil();
 
   return (
     <main
       style={{
         flex: 1,
-        padding: "22px 28px 48px",
+        padding: esMovil ? "14px 12px 40px" : "22px 28px 48px",
         maxWidth: ancho === "completo" ? "none" : 1240,
         minWidth: 0,
       }}
@@ -32,7 +34,7 @@ export function Shell({
           alignItems: "flex-end",
           justifyContent: "space-between",
           gap: 16,
-          marginBottom: 18,
+          marginBottom: esMovil ? 12 : 18,
           flexWrap: "wrap",
         }}
       >
@@ -41,7 +43,7 @@ export function Shell({
             style={{
               margin: 0,
               fontFamily: FONT_DISPLAY,
-              fontSize: 22,
+              fontSize: esMovil ? 19 : 22,
               fontWeight: 700,
               letterSpacing: -0.2,
               color: T.ink,

@@ -14,6 +14,7 @@ import { CorreoModule } from "./correo/correo.service";
 import { AuditoriaModule } from "./auditoria/auditoria.service";
 import { UsuariosModule } from "./usuarios/usuarios.module";
 import { ResumenModule } from "./resumen/resumen.module";
+import { SaludModule } from "./salud/salud.module";
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { ResumenModule } from "./resumen/resumen.module";
     ProgramaDiarioModule,
     RiegoModule,
     ClimaModule,
+    SaludModule, // GET /salud — monitoreo, sin sesión
     ResumenModule, // resumen ejecutivo (panel, correo, PDF) — por secciones
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

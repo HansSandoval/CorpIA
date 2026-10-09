@@ -346,7 +346,7 @@ export function RiegoAutomatizado() {
 
         {/* ------------------------------------------------- tendencia */}
         {seriesTendencia && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14 }}>
+          <div className="rejilla-movil" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14 }}>
             <Section title="Cumplimiento semana a semana (%)">
               <GraficoSerie serie={seriesTendencia.cumplimiento} alto={200} destacar={seriesTendencia.cumplimiento.etiquetas.length - 1} />
             </Section>

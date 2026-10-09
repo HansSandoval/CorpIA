@@ -34,6 +34,7 @@ export function PanelRiego({ seccion, periodo }: { seccion: SeccionResumen<Datos
 
       {/* Lectura principal */}
       <div
+        className="rejilla-movil"
         style={{
           display: "grid",
           gridTemplateColumns: "auto minmax(0,1fr)",
@@ -75,7 +76,7 @@ export function PanelRiego({ seccion, periodo }: { seccion: SeccionResumen<Datos
       <FranjaKpis kpis={kResto} />
 
       {/* Tendencia */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14 }}>
+      <div className="rejilla-movil" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14 }}>
         {seccion.series.map((s) => (
           <Section key={s.titulo} title={`${s.titulo} — últimas ${s.etiquetas.length} semanas`}>
             <GraficoSerie serie={s} alto={200} destacar={s.meta != null ? s.etiquetas.length - 1 : undefined} />
@@ -84,7 +85,7 @@ export function PanelRiego({ seccion, periodo }: { seccion: SeccionResumen<Datos
       </div>
 
       {/* Sectores + alertas */}
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,3fr) minmax(280px,2fr)", gap: 14 }}>
+      <div className="rejilla-movil" style={{ display: "grid", gridTemplateColumns: "minmax(0,3fr) minmax(280px,2fr)", gap: 14 }}>
         <Section title="Cumplimiento por sector" flush>
           <Sectores datos={d} />
         </Section>

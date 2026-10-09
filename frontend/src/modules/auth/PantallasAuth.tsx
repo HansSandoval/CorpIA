@@ -8,7 +8,7 @@ import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { useAuth } from "@/context/AuthProvider";
 import { authApi, problemasPassword } from "@/api/auth";
 import { ApiError } from "@/api/client";
-import { LOGO_SRC_SVG } from "@/lib/logo";
+import { LOGO_SRC } from "@/lib/logo";
 
 /* ------------------------------------------------------------ piezas comunes */
 
@@ -54,12 +54,8 @@ function Marco({ titulo, sub, children }: { titulo: string; sub?: string; childr
           }}
         >
           <div style={{ padding: "30px 30px 20px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "center" }}>
-            <img src={LOGO_SRC_SVG} alt="Córpora Agrícola" width={210} height={81} style={{ display: "block", width: 210, height: "auto", margin: "0 auto" }} />
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 16 }}>
-              <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: 14, color: T.navy }}>CorpIA</span>
-              <span style={{ width: 1, height: 11, background: T.line }} />
-              <span style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: T.muted, letterSpacing: 0.6 }}>PLANIFICACIÓN DE RIEGO</span>
-            </div>
+            <img src={LOGO_SRC} alt="Córpora Agrícola" width={210} height={79} style={{ display: "block", width: 210, height: "auto", margin: "0 auto" }} />
+            <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: 15, color: T.navy, marginTop: 16 }}>CorpIA</div>
           </div>
           <div style={{ padding: "24px 30px 26px" }}>
             <h1 style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 700, color: T.ink, letterSpacing: -0.2 }}>{titulo}</h1>
@@ -68,7 +64,7 @@ function Marco({ titulo, sub, children }: { titulo: string; sub?: string; childr
           </div>
           <div style={{ height: 4, background: `linear-gradient(90deg, ${T.navy} 0 62%, ${T.brandGreen} 62% 100%)` }} />
         </div>
-        <div style={{ marginTop: 18, textAlign: "center", fontFamily: FONT_MONO, fontSize: 10, letterSpacing: 0.6, color: "rgba(255,255,255,0.55)" }}>
+        <div style={{ marginTop: 18, textAlign: "center", fontFamily: FONT_DISPLAY, fontSize: 10, fontWeight: 600, letterSpacing: 1.6, color: "rgba(255,255,255,0.55)" }}>
           CÓRPORA AGRÍCOLA · CORPORA GLOBAL
         </div>
       </div>
@@ -391,7 +387,7 @@ export function CambiarPasswordModal({ onCerrar }: { onCerrar: () => void }) {
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        style={{ background: T.surface, borderRadius: 4, border: `1px solid ${T.line}`, width: "100%", maxWidth: 380, padding: 22, fontFamily: FONT_SANS }}
+        style={{ background: T.surface, borderRadius: 4, border: `1px solid ${T.line}`, width: "100%", maxWidth: 380, boxSizing: "border-box", padding: 22, fontFamily: FONT_SANS, maxHeight: "90dvh", overflowY: "auto" }}
       >
         <h2 style={{ margin: "0 0 16px", fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 600, color: T.ink }}>Cambiar contraseña</h2>
         {ok ? (

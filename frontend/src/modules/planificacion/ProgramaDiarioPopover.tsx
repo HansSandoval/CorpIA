@@ -28,6 +28,7 @@ import { logoUrl } from "@/lib/logo";
 import type { Grupo } from "./planUtils";
 import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
 import { useCampo } from "@/context/CampoProvider";
+import { useEsMovil } from "@/lib/usePantalla";
 
 type Arrastre = { codigo: string; sector: string; orden: number };
 
@@ -66,6 +67,7 @@ export function ProgramaDiarioPopover({
       vivo = false;
     };
   }, []);
+  const esMovil = useEsMovil();
   const [arrastrando, setArrastrando] = useState<Arrastre | null>(null);
   const [sueltoFuera, setSueltoFuera] = useState<(Arrastre & { x: number; y: number }) | null>(null);
 
@@ -80,7 +82,7 @@ export function ProgramaDiarioPopover({
 
   return (
     <div
-      style={overlay}
+      style={esMovil ? { ...overlay, padding: 8 } : overlay}
       onClick={onCerrar}
       onDragOver={(e) => {
         if (arrastrando) e.preventDefault();
@@ -92,7 +94,12 @@ export function ProgramaDiarioPopover({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ ...card, width: 980, maxWidth: "95vw", height: "min(92vh, 1010px)" }}
+        style={{
+          ...card,
+          width: 980,
+          maxWidth: esMovil ? "calc(100vw - 16px)" : "95vw",
+          height: esMovil ? "calc(100dvh - 16px)" : "min(92vh, 1010px)",
+        }}
       >
         <header style={head}>
           <div>
@@ -241,6 +248,7 @@ export function ProgramaDiarioPopover({
             style={{
               display: "block",
               width: "100%",
+              boxSizing: "border-box",
               resize: "vertical",
               fontFamily: FONT_SANS,
               fontSize: 12,
@@ -268,6 +276,28 @@ export function ProgramaDiarioPopover({
             dos tablas separadas (mismo `colgroup` para que las columnas
             calcen) es imposible que se superpongan porque no comparten
             scroll ni sticky. */}
+        {/* En teléfono las 7 columnas de sector no caben: encabezado y cuerpo
+            van dentro de una misma franja que se desplaza hacia el lado (así
+            las columnas siguen calzando). En escritorio esta envoltura no
+            cambia nada. */}
+        <div
+          style={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            overflowX: esMovil ? "auto" : undefined,
+          }}
+        >
+        <div
+          style={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            minWidth: esMovil ? ANCHO_TABLA_MOVIL : undefined,
+          }}
+        >
         <div style={{ flexShrink: 0, padding: "8px 16px 0" }}>
           <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
             <colgroup>
@@ -350,6 +380,11 @@ export function ProgramaDiarioPopover({
                                 draggable={!soloLectura}
                                 onDragStart={() => setArrastrando({ codigo, sector: s, orden: t.orden })}
                                 onDragEnd={() => setArrastrando(null)}
+                                onClick={
+                                  esMovil && !soloLectura
+                                    ? (e) => setSueltoFuera({ codigo, sector: s, orden: t.orden, x: e.clientX, y: e.clientY })
+                                    : undefined
+                                }
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
@@ -360,7 +395,7 @@ export function ProgramaDiarioPopover({
                                   background: T.bg,
                                   border: `1px solid ${T.line}`,
                                   borderRadius: 3,
-                                  padding: "3px 6px",
+                                  padding: esMovil ? "8px 8px" : "3px 6px",
                                   cursor: "grab",
                                 }}
                                 title={`${porCodigo.get(codigo)?.caudalLs.toFixed(1) ?? 0} L/s — arrastrar para mover, o soltar fuera para quitar o mandar a otro día`}
@@ -395,6 +430,8 @@ export function ProgramaDiarioPopover({
               </tbody>
             </table>
           )}
+        </div>
+        </div>
         </div>
         </div>
 
@@ -671,6 +708,9 @@ function AutoPopoverDiario({
     </>
   );
 }
+
+/** Ancho mínimo de la tabla de turnos en teléfono (hora + 7 sectores + caudal). */
+const ANCHO_TABLA_MOVIL = 760;
 
 const overlay: React.CSSProperties = {
   position: "fixed",

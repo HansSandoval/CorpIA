@@ -21,6 +21,8 @@ export function Section({
         border: `1px solid ${T.line}`,
         borderRadius: 6,
         boxShadow: SOMBRA,
+        // dentro de una grilla, que pueda angostarse (su contenido ancho se desplaza por dentro)
+        minWidth: 0,
       }}
     >
       {(title || right) && (
@@ -52,7 +54,7 @@ export function Section({
           {right}
         </header>
       )}
-      <div style={{ padding: flush ? 0 : 16 }}>{children}</div>
+      <div className="seccion-cuerpo" style={{ padding: flush ? 0 : 16 }}>{children}</div>
     </section>
   );
 }

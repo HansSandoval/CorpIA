@@ -208,7 +208,7 @@ function DetalleReposicion({ r }: { r: ResumenCampo }) {
         <Stat label="m³ del mes" value={r.m3Mes != null ? r.m3Mes.toLocaleString("es-CL") : "—"} />
       </StatStrip>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 14, alignItems: "start" }}>
+      <div className="rejilla-movil" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 14, alignItems: "start" }}>
         <Section
           title={`Reposición por bloque — ${etiquetaMes(r.anioMes)}`}
           flush

@@ -55,6 +55,148 @@ button {
   box-shadow: 0 0 0 3px rgba(34, 57, 122, 0.12);
 }
 
+/* Planilla de planificación. Solo estética: dónde está el foco y qué fila y
+   columna se están mirando. El velo va con !important porque las celdas
+   llevan su fondo en línea (fin de semana, hoy, color de anotación). La
+   columna la resalta una regla que escribe `GrillaSemanas`. */
+.grilla-num {
+  outline: none;
+}
+
+.grilla-num:focus {
+  outline: 2px solid #22397a;
+  outline-offset: -2px;
+}
+
+.grilla-plan tr.fila-bloque:hover > td,
+.grilla-plan tr.fila-bloque:focus-within > td {
+  background-image: linear-gradient(rgba(34, 57, 122, 0.07), rgba(34, 57, 122, 0.07)) !important;
+}
+
+/* La fila del bloque abierto en el panel sigue marcada aunque tenga el cursor o el foco. */
+.grilla-plan tr.fila-sel > td,
+.grilla-plan tr.fila-bloque.fila-sel:hover > td,
+.grilla-plan tr.fila-bloque.fila-sel:focus-within > td {
+  background-image: linear-gradient(rgba(34, 57, 122, 0.13), rgba(34, 57, 122, 0.13)) !important;
+}
+
+.btn-icono:hover {
+  background: rgba(34, 57, 122, 0.1) !important;
+}
+
+.fila-nota:hover {
+  background: #eef1f6 !important;
+}
+
+/* Marco de la app: menú a la izquierda + módulo. En teléfono el menú pasa a
+   una barra arriba (ver `Sidebar`), así que el marco se apila. */
+.app-marco {
+  display: flex;
+}
+
+/* Tablas anchas: se desplazan hacia el lado dentro de su tarjeta, sin
+   ensanchar la página. */
+.tabla-desliza {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@keyframes cajon-entrada {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes hoja-entrada {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.cajon-menu {
+  animation: cajon-entrada 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.hoja-movil {
+  animation: hoja-entrada 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* ------------------------------------------- teléfono y tableta vertical */
+/* Mismo corte que `ANCHO_MOVIL` en `lib/usePantalla.ts`. */
+@media (max-width: 900px) {
+  .app-marco {
+    display: block;
+  }
+
+  /* Con menos de 16 px, iOS acerca la página al tocar un campo y no la
+     devuelve. Va con !important porque los campos llevan su tamaño en línea. */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Nada se sale del ancho de la pantalla: lo ancho se desplaza por dentro.
+     `clip` y no `hidden`: `hidden` convierte al body en contenedor de
+     desplazamiento y la barra superior deja de quedarse pegada. */
+  body {
+    overflow-x: clip;
+  }
+
+  /* Margen de página (lo usan todas las pantallas, con o sin `Shell`). */
+  .app-marco > main {
+    padding: 14px 12px 40px !important;
+  }
+
+  /* Los hijos de una grilla pueden angostarse hasta el ancho de la pantalla
+     (por defecto no bajan del ancho de su contenido). Los estilos van en
+     línea, por eso el selector por atributo. */
+  .app-marco main [style*="display: grid"] > * {
+    min-width: 0;
+  }
+
+  /* Tablas dentro de una tarjeta: se desplazan hacia el lado. */
+  .seccion-cuerpo {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Botones y selectores con área suficiente para el dedo. */
+  .app-marco main button,
+  .app-marco main select {
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  /* Las grillas de tarjetas pasan a una columna. */
+  .rejilla-movil {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  /* Ventanas: casi todo el ancho y alto, con desplazamiento propio. */
+  .ventana-movil {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 24px) !important;
+    overflow-y: auto !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cajon-menu,
+  .hoja-movil {
+    animation: none;
+  }
+}
+
 @keyframes auth-entrada {
   from {
     opacity: 0;

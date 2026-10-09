@@ -551,7 +551,7 @@ export function PanelSeccion({ seccion }: { seccion: SeccionResumen }) {
       <CabeceraSeccion seccion={seccion} />
       <FranjaKpis kpis={seccion.kpis} />
       {(seccion.series.length > 0 || seccion.alertas.length > 0) && (
-        <div style={{ display: "grid", gridTemplateColumns: seccion.alertas.length ? "minmax(0,2fr) minmax(260px,1fr)" : "1fr", gap: 12 }}>
+        <div className="rejilla-movil" style={{ display: "grid", gridTemplateColumns: seccion.alertas.length ? "minmax(0,2fr) minmax(260px,1fr)" : "1fr", gap: 12 }}>
           {seccion.series.map((s) => (
             <Section key={s.titulo} title={`${s.titulo} (${s.unidad})`}>
               <GraficoSerie serie={s} alto={190} />

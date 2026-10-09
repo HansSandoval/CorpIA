@@ -302,7 +302,7 @@ function FormUsuario({
         role="dialog"
         aria-modal="true"
         noValidate
-        style={{ background: T.surface, borderRadius: 4, border: `1px solid ${T.line}`, width: "100%", maxWidth: 460, padding: 22, fontFamily: FONT_SANS, maxHeight: "90vh", overflowY: "auto" }}
+        style={{ background: T.surface, borderRadius: 4, border: `1px solid ${T.line}`, width: "100%", maxWidth: 460, boxSizing: "border-box", padding: 22, fontFamily: FONT_SANS, maxHeight: "90vh", overflowY: "auto" }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h2 style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 600, color: T.ink }}>

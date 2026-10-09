@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LogOut, Users, type LucideIcon } from "lucide-react";
-import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T } from "@/design/tokens";
+import { useEffect, useState } from "react";
+import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LogOut, Menu, Users, X, type LucideIcon } from "lucide-react";
+import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, VELO } from "@/design/tokens";
 import { useCampo } from "@/context/CampoProvider";
 import { useAuth } from "@/context/AuthProvider";
 import { ROL_ETIQUETA } from "@/api";
 import { CambiarPasswordModal } from "@/modules/auth/PantallasAuth";
-import { LOGO_SRC_SVG } from "@/lib/logo";
+import { LOGO_SRC } from "@/lib/logo";
+import { useEsMovil } from "@/lib/usePantalla";
 
 export type ModuloId = "resumen" | "planificacion" | "riego" | "clima" | "usuarios";
 
@@ -22,30 +23,30 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
   const [cambiarClave, setCambiarClave] = useState(false);
   const nav = usuario?.rol === "admin" ? [...NAV, { id: "usuarios" as const, label: "Usuarios", icon: Users }] : NAV;
 
-  return (
-    <aside
-      style={{
-        width: 196,
-        flexShrink: 0,
-        background: T.surface,
-        borderRight: `1px solid ${T.line}`,
-        height: "100vh",
-        position: "sticky",
-        top: 0,
-        overflowY: "auto",
-        boxSizing: "border-box",
-        padding: "18px 10px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 3,
-      }}
-    >
+  // En teléfono el menú es un cajón que se abre desde la barra superior.
+  const esMovil = useEsMovil();
+  const [abierto, setAbierto] = useState(false);
+  const cajon = esMovil && abierto;
+  useEffect(() => {
+    if (!cajon) return;
+    const alTeclear = (e: KeyboardEvent) => e.key === "Escape" && setAbierto(false);
+    window.addEventListener("keydown", alTeclear);
+    const previo = document.body.style.overflow;
+    document.body.style.overflow = "hidden"; // la página de atrás no se desplaza
+    return () => {
+      window.removeEventListener("keydown", alTeclear);
+      document.body.style.overflow = previo;
+    };
+  }, [cajon]);
+
+  const contenido = (
+    <>
       <div style={{ padding: "2px 10px 18px" }}>
-        <img src={LOGO_SRC_SVG} alt="Córpora Agrícola" width={152} height={58} style={{ display: "block", width: 152, height: "auto" }} />
+        <img src={LOGO_SRC} alt="Córpora Agrícola" width={152} height={57} style={{ display: "block", width: 152, height: "auto" }} />
         <div style={{ display: "flex", alignItems: "center", gap: 7, marginTop: 12 }}>
           <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: 13.5, color: T.navy, letterSpacing: -0.1 }}>CorpIA</span>
           <span style={{ width: 1, height: 11, background: T.line }} />
-          <span style={{ fontFamily: FONT_MONO, fontSize: 9.5, letterSpacing: 0.5, color: T.muted }}>RIEGO</span>
+          <span style={{ fontFamily: FONT_DISPLAY, fontSize: 10, fontWeight: 600, letterSpacing: 1.6, color: T.muted }}>RIEGO</span>
         </div>
       </div>
 
@@ -84,7 +85,10 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
         return (
           <button
             key={n.id}
-            onClick={() => onNavegar(n.id)}
+            onClick={() => {
+              onNavegar(n.id);
+              setAbierto(false);
+            }}
             className="nav-item"
             aria-current={active ? "page" : undefined}
             style={{
@@ -96,15 +100,15 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
               background: active ? T.navySoft : "transparent",
               color: active ? T.navy : T.inkSoft,
               boxShadow: active ? `inset 3px 0 0 ${T.brandGreen}` : "none",
-              padding: "9px 11px",
+              padding: esMovil ? "13px 12px" : "9px 11px",
               borderRadius: 4,
               fontFamily: FONT_SANS,
-              fontSize: 13,
+              fontSize: esMovil ? 15 : 13,
               fontWeight: active ? 600 : 450,
               textAlign: "left",
             }}
           >
-            <Icon size={15} color={active ? T.brandGreen : undefined} />
+            <Icon size={esMovil ? 18 : 15} color={active ? T.brandGreen : undefined} />
             {n.label}
           </button>
         );
@@ -140,18 +144,131 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
           </div>
         </div>
         <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
-          <button onClick={() => setCambiarClave(true)} style={botonCuenta} title="Cambiar contraseña">
+          <button
+            onClick={() => {
+              setCambiarClave(true);
+              setAbierto(false);
+            }}
+            style={esMovil ? botonCuentaMovil : botonCuenta}
+            title="Cambiar contraseña"
+          >
             <KeyRound size={13} /> clave
           </button>
-          <button onClick={() => void salir()} style={botonCuenta} title="Cerrar sesión">
+          <button onClick={() => void salir()} style={esMovil ? botonCuentaMovil : botonCuenta} title="Cerrar sesión">
             <LogOut size={13} /> salir
           </button>
         </div>
       </div>
-      {cambiarClave && <CambiarPasswordModal onCerrar={() => setCambiarClave(false)} />}
+    </>
+  );
+
+  const modalClave = cambiarClave && <CambiarPasswordModal onCerrar={() => setCambiarClave(false)} />;
+
+  if (esMovil) {
+    return (
+      <>
+        <header
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            height: ALTO_BARRA_MOVIL,
+            boxSizing: "border-box",
+            padding: "0 12px 0 6px",
+            background: T.surface,
+            borderBottom: `1px solid ${T.line}`,
+          }}
+        >
+          <button onClick={() => setAbierto(true)} aria-label="Abrir menú" aria-expanded={abierto} style={botonBarra}>
+            <Menu size={22} />
+          </button>
+          <img src={LOGO_SRC} alt="Córpora Agrícola" width={88} height={33} style={{ display: "block", width: 88, height: "auto" }} />
+          <div style={{ flex: 1 }} />
+          <span style={{ fontFamily: FONT_SANS, fontSize: 13, fontWeight: 600, color: T.navy, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {nav.find((n) => n.id === activo)?.label}
+          </span>
+        </header>
+        {abierto && (
+          <>
+            <div onClick={() => setAbierto(false)} style={{ position: "fixed", inset: 0, zIndex: 60, background: VELO }} />
+            <aside
+              className="cajon-menu"
+              aria-label="Menú"
+              style={{
+                position: "fixed",
+                top: 0,
+                bottom: 0,
+                left: 0,
+                zIndex: 61,
+                width: "min(300px, 86vw)",
+                background: T.surface,
+                boxShadow: "8px 0 30px rgba(21,33,63,0.22)",
+                overflowY: "auto",
+                boxSizing: "border-box",
+                padding: "14px 10px 18px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 3,
+              }}
+            >
+              <button
+                onClick={() => setAbierto(false)}
+                aria-label="Cerrar menú"
+                style={{ ...botonBarra, position: "absolute", top: 8, right: 8 }}
+              >
+                <X size={22} />
+              </button>
+              {contenido}
+            </aside>
+          </>
+        )}
+        {modalClave}
+      </>
+    );
+  }
+
+  return (
+    <aside
+      style={{
+        width: 196,
+        flexShrink: 0,
+        background: T.surface,
+        borderRight: `1px solid ${T.line}`,
+        height: "100vh",
+        position: "sticky",
+        top: 0,
+        overflowY: "auto",
+        boxSizing: "border-box",
+        padding: "18px 10px",
+        display: "flex",
+        flexDirection: "column",
+        gap: 3,
+      }}
+    >
+      {contenido}
+      {modalClave}
     </aside>
   );
 }
+
+/** Alto de la barra superior en teléfono (lo usan las vistas que se pegan debajo). */
+export const ALTO_BARRA_MOVIL = 52;
+
+const botonBarra: React.CSSProperties = {
+  display: "grid",
+  placeItems: "center",
+  width: 44,
+  height: 44,
+  flexShrink: 0,
+  border: "none",
+  borderRadius: 6,
+  background: "transparent",
+  color: T.navy,
+  cursor: "pointer",
+};
 
 function iniciales(nombre?: string): string {
   const partes = (nombre ?? "").trim().split(/\s+/).filter(Boolean);
@@ -173,3 +290,4 @@ const botonCuenta: React.CSSProperties = {
   padding: "5px 6px",
   cursor: "pointer",
 };
+const botonCuentaMovil: React.CSSProperties = { ...botonCuenta, fontSize: 13, padding: "11px 6px" };

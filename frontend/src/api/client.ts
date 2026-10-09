@@ -8,10 +8,19 @@
  * Login y usuarios SIEMPRE van al backend; los datos de riego respetan
  * `VITE_USE_MOCK`.
  */
-export const USE_MOCK =
-  (import.meta.env.VITE_USE_MOCK ?? "true").toLowerCase() !== "false";
+/**
+ * En desarrollo los datos son locales por defecto (sin backend). En una
+ * compilación de producción NUNCA se usan datos locales salvo que se pida
+ * explícitamente: si la variable falta, la app habla con el servidor. Así una
+ * versión publicada no guarda planes solo en el navegador de quien la usa.
+ */
+export const USE_MOCK = import.meta.env.DEV
+  ? (import.meta.env.VITE_USE_MOCK ?? "true").toLowerCase() !== "false"
+  : (import.meta.env.VITE_USE_MOCK ?? "false").toLowerCase() === "true";
 
-export const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+/** En desarrollo, el backend local. En producción, el mismo dominio (, detrás de nginx); nunca localhost. */
+export const API_URL =
+  import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:3000" : "/api");
 
 /**
  * URL absoluta hacia el backend. `VITE_API_URL` puede ser absoluta
