@@ -36,9 +36,11 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
   const pendientes = useRef<Set<string>>(new Set());
   const MENSAJE_ERROR = 'No se pudo guardar. Tus cambios siguen en pantalla y se reintentan solos.';
 
+  // `intento` permite volver a pedir las semanas si la carga falló (antes quedaba en «Cargando…» para siempre).
+  const [intento, setIntento] = useState(0);
   const planesQ = useAsync(
     () => Promise.all(semanas.map((s) => api.planSemana(campoId, s.lunes))),
-    [campoId, clavesSemanas],
+    [campoId, clavesSemanas, intento],
   );
   useEffect(() => {
     if (!planesQ.data) return;
@@ -290,13 +292,17 @@ export function usePlanesSemana(campoId: string, semanas: Semana[], bloques: Blo
     }
   };
 
-  const cargando = semanas.some((s) => !planes[s.lunes]) || planesQ.loading;
+  const errorCarga = planesQ.error ? "No se pudieron cargar las semanas." : null;
+  const cargando = !errorCarga && (semanas.some((s) => !planes[s.lunes]) || planesQ.loading);
+  const recargar = () => setIntento((i) => i + 1);
 
   return {
     planes,
     setPlanes,
     planesRef,
     cargando,
+    errorCarga,
+    recargar,
     guardarAhora,
     errorGuardado,
     reintentar,

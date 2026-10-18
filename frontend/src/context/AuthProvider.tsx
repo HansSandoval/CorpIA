@@ -12,14 +12,29 @@ import { AuthCtx, type AuthCtxValue } from "./auth-store";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<UsuarioPublico | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [servicioCaido, setServicioCaido] = useState(false);
+  const [intento, setIntento] = useState(0);
+  const reintentarSesion = useCallback(() => {
+    setCargando(true);
+    setIntento((i) => i + 1);
+  }, []);
 
   useEffect(() => {
     let vivo = true;
     authApi
       .me()
-      .then((u) => vivo && setUsuario(u))
+      .then((u) => {
+        if (!vivo) return;
+        setServicioCaido(false);
+        setUsuario(u);
+      })
       .catch((e: unknown) => {
-        if (!(e instanceof ApiError) || e.status !== 401) console.error(e);
+        if (!vivo) return;
+        // 401 = no hay sesión (pantalla de ingreso). Cualquier otra cosa (503 con la base caída, sin red) = servicio caído:
+        // mostrar el ingreso sería engañoso, porque la sesión sigue siendo válida.
+        if (e instanceof ApiError && e.status === 401) return;
+        console.error(e);
+        setServicioCaido(true);
       })
       .finally(() => vivo && setCargando(false));
     const expirar = () => setUsuario(null);
@@ -28,7 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       vivo = false;
       window.removeEventListener(EVENTO_SESION_EXPIRADA, expirar);
     };
-  }, []);
+  }, [intento]);
 
   const entrar = useCallback(async (email: string, password: string) => {
     const r = await authApi.login(email, password);
@@ -59,8 +74,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AuthCtxValue>(
-    () => ({ usuario, cargando, entrar, salir, cambiarPassword, puedeEditar }),
-    [usuario, cargando, entrar, salir, cambiarPassword, puedeEditar],
+    () => ({ usuario, cargando, servicioCaido, reintentarSesion, entrar, salir, cambiarPassword, puedeEditar }),
+    [usuario, cargando, servicioCaido, reintentarSesion, entrar, salir, cambiarPassword, puedeEditar],
   );
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

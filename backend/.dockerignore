@@ -1,3 +1,4 @@
+# Fuera de la imagen: secretos, respaldos, dependencias del equipo y salidas de compilación.
 node_modules
 dist
 .data
@@ -5,5 +6,12 @@ dist
 .env.*
 !.env.example
 npm-debug.log*
-backend.log
+*.log
 coverage
+test
+**/*.spec.ts
+.git
+.gitignore
+Dockerfile
+docker-compose*.yml
+backups

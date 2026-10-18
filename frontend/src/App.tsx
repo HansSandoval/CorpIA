@@ -1,3 +1,4 @@
+import { LazyMotion, domAnimation } from "motion/react";
 import { useState } from "react";
 import { FONT_IMPORT_URL, FONT_SANS, T } from "@/design/tokens";
 import { CampoProvider, useCampo } from "@/context/CampoProvider";
@@ -8,7 +9,7 @@ import { Planificacion } from "@/modules/planificacion/Planificacion";
 import { RiegoAutomatizado } from "@/modules/riego/RiegoAutomatizado";
 import { EstacionClimatica } from "@/modules/clima/EstacionClimatica";
 import { Usuarios } from "@/modules/usuarios/Usuarios";
-import { CambioObligatorio, Cargando, Login, Restablecer } from "@/modules/auth/PantallasAuth";
+import { CambioObligatorio, Cargando, Login, Restablecer, ServicioCaido } from "@/modules/auth/PantallasAuth";
 
 function Contenido({ modulo }: { modulo: ModuloId }) {
   const { campoId, cargando } = useCampo();
@@ -32,10 +33,13 @@ function Contenido({ modulo }: { modulo: ModuloId }) {
 export function Layout() {
   const [modulo, setModulo] = useState<ModuloId>("planificacion");
   return (
-    <div className="app-marco">
-      <Sidebar activo={modulo} onNavegar={setModulo} />
-      <Contenido modulo={modulo} />
-    </div>
+    // Las animaciones (`m.*`) necesitan este proveedor: sin él se quedan en su estado inicial (invisibles).
+    <LazyMotion features={domAnimation}>
+      <div className="app-marco">
+        <Sidebar activo={modulo} onNavegar={setModulo} />
+        <Contenido modulo={modulo} />
+      </div>
+    </LazyMotion>
   );
 }
 
@@ -45,7 +49,7 @@ function tokenRestablecer(): string | null {
 }
 
 function Puerta() {
-  const { usuario, cargando } = useAuth();
+  const { usuario, cargando, servicioCaido, reintentarSesion } = useAuth();
   const [token, setToken] = useState(tokenRestablecer);
 
   if (token) {
@@ -60,6 +64,7 @@ function Puerta() {
     );
   }
   if (cargando) return <Cargando />;
+  if (servicioCaido && !usuario) return <ServicioCaido alReintentar={reintentarSesion} />;
   if (!usuario) return <Login />;
   if (usuario.debeCambiarPassword) return <CambioObligatorio />;
   return (

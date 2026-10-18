@@ -173,92 +173,103 @@ export class PlanStore {
     plan: PlanGuardado,
     siVersion?: string,
   ): Promise<void> {
-    // Bloqueo optimista: si el cliente mandó la versión que vio al leer, y
-    // ya hay un plan guardado con OTRA `actualizadoEn`, alguien más guardó
-    // esta semana en el medio — se rechaza en vez de pisarlo en silencio.
-    if (siVersion) {
-      const actual = await this.prisma.planSemana.findUnique({
-        where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
-        select: { actualizadoEn: true },
-      });
-      if (actual && actual.actualizadoEn.toISOString() !== siVersion) {
-        throw new ConflictException(
-          "Este plan cambió desde que lo cargaste — recárgalo antes de guardar de nuevo.",
-        );
-      }
-    }
+    // TODO el guardado va en UNA transacción, serializada por semana con un candado
+    // de la base: antes, dos guardados simultáneos de la misma semana se pisaban a
+    // mitad de camino (uno borraba las celdas mientras el otro las insertaba) y el
+    // perdedor recibía un 409 que no era un conflicto real. Con el candado, el
+    // segundo espera su turno: sin versión, gana el último; con versión, la
+    // comprobación y la escritura son atómicas.
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${campoUuid}), hashtext(${lunes}))`;
 
-    const bloques = await this.prisma.bloque.findMany({
-      where: { campoId: campoUuid },
-      select: { id: true, codigo: true },
-    });
-    const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
+        // Bloqueo optimista: si el cliente mandó la versión que vio al leer, y ya
+        // hay un plan guardado con OTRA `actualizadoEn`, alguien más guardó esta
+        // semana en el medio — se rechaza en vez de pisarlo en silencio.
+        if (siVersion) {
+          const actual = await tx.planSemana.findUnique({
+            where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
+            select: { actualizadoEn: true },
+          });
+          if (actual && actual.actualizadoEn.toISOString() !== siVersion) {
+            throw new ConflictException(
+              "Este plan cambió desde que lo cargaste — recárgalo antes de guardar de nuevo.",
+            );
+          }
+        }
 
-    const header = await this.prisma.planSemana.upsert({
-      where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
-      create: {
-        campoId: campoUuid,
-        lunes: new Date(lunes),
-        modo: plan.config.modo,
-        frecuenciaDias: plan.config.frecuenciaDias,
-        et0: plan.et0,
-        et0Real: plan.et0Real,
-        lluvia: plan.lluvia,
-        horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
+        const bloques = await tx.bloque.findMany({
+          where: { campoId: campoUuid },
+          select: { id: true, codigo: true },
+        });
+        const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
+
+        const header = await tx.planSemana.upsert({
+          where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
+          create: {
+            campoId: campoUuid,
+            lunes: new Date(lunes),
+            modo: plan.config.modo,
+            frecuenciaDias: plan.config.frecuenciaDias,
+            et0: plan.et0,
+            et0Real: plan.et0Real,
+            lluvia: plan.lluvia,
+            horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
+          },
+          update: {
+            modo: plan.config.modo,
+            frecuenciaDias: plan.config.frecuenciaDias,
+            et0: plan.et0,
+            et0Real: plan.et0Real,
+            lluvia: plan.lluvia,
+            horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
+          },
+        });
+
+        // Todas las (code, dia) con algún contenido.
+        const claves = new Set<string>();
+        for (const code of Object.keys(plan.horas)) {
+          for (let d = 0; d < 7; d++) claves.add(`${code}|${d}`);
+        }
+        for (const k of Object.keys(plan.anotaciones)) claves.add(k);
+        for (const [code, d] of Object.entries(plan.riegoLargoDia)) {
+          if (d != null) claves.add(`${code}|${d}`);
+        }
+
+        const celdas: {
+          planId: string;
+          bloqueId: string;
+          dia: number;
+          horas: number | null;
+          origen: string | null;
+          riegoLargo: boolean;
+          color: string | null;
+          nota: string;
+        }[] = [];
+
+        for (const clave of claves) {
+          const i = clave.lastIndexOf("|");
+          const code = clave.slice(0, i);
+          const dia = Number(clave.slice(i + 1));
+          const bloqueId = uuidByCode.get(code);
+          if (!bloqueId || Number.isNaN(dia)) continue;
+
+          const h = plan.horas[code]?.[dia] ?? null;
+          const o = plan.origen[code]?.[dia] ?? null;
+          const rl = plan.riegoLargoDia[code] === dia;
+          const anot = plan.anotaciones[clave];
+          const color = anot?.color ?? null;
+          const nota = anot?.nota ?? "";
+
+          if (h == null && o == null && !rl && !color && !nota) continue;
+          celdas.push({ planId: header.id, bloqueId, dia, horas: h, origen: o, riegoLargo: rl, color, nota });
+        }
+
+        await tx.planBloqueDia.deleteMany({ where: { planId: header.id } });
+        if (celdas.length) await tx.planBloqueDia.createMany({ data: celdas });
       },
-      update: {
-        modo: plan.config.modo,
-        frecuenciaDias: plan.config.frecuenciaDias,
-        et0: plan.et0,
-        et0Real: plan.et0Real,
-        lluvia: plan.lluvia,
-        horasDisponiblesPorSector: plan.horasDisponiblesPorSector ?? {},
-      },
-    });
-
-    // Todas las (code, dia) con algún contenido.
-    const claves = new Set<string>();
-    for (const code of Object.keys(plan.horas)) {
-      for (let d = 0; d < 7; d++) claves.add(`${code}|${d}`);
-    }
-    for (const k of Object.keys(plan.anotaciones)) claves.add(k);
-    for (const [code, d] of Object.entries(plan.riegoLargoDia)) {
-      if (d != null) claves.add(`${code}|${d}`);
-    }
-
-    const celdas: {
-      planId: string;
-      bloqueId: string;
-      dia: number;
-      horas: number | null;
-      origen: string | null;
-      riegoLargo: boolean;
-      color: string | null;
-      nota: string;
-    }[] = [];
-
-    for (const clave of claves) {
-      const i = clave.lastIndexOf("|");
-      const code = clave.slice(0, i);
-      const dia = Number(clave.slice(i + 1));
-      const bloqueId = uuidByCode.get(code);
-      if (!bloqueId || Number.isNaN(dia)) continue;
-
-      const h = plan.horas[code]?.[dia] ?? null;
-      const o = plan.origen[code]?.[dia] ?? null;
-      const rl = plan.riegoLargoDia[code] === dia;
-      const anot = plan.anotaciones[clave];
-      const color = anot?.color ?? null;
-      const nota = anot?.nota ?? "";
-
-      if (h == null && o == null && !rl && !color && !nota) continue;
-      celdas.push({ planId: header.id, bloqueId, dia, horas: h, origen: o, riegoLargo: rl, color, nota });
-    }
-
-    await this.prisma.$transaction([
-      this.prisma.planBloqueDia.deleteMany({ where: { planId: header.id } }),
-      ...(celdas.length ? [this.prisma.planBloqueDia.createMany({ data: celdas })] : []),
-    ]);
+      { maxWait: 10_000, timeout: 30_000 },
+    );
   }
 
   // ---------------------------------------------------------- ETo histórico

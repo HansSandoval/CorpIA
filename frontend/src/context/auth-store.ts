@@ -4,6 +4,9 @@ import type { UsuarioPublico } from "@/api";
 export interface AuthCtxValue {
   usuario: UsuarioPublico | null;
   cargando: boolean;
+  /** El servidor no respondió al comprobar la sesión (caído o sin red): no es lo mismo que «no hay sesión». */
+  servicioCaido: boolean;
+  reintentarSesion: () => void;
   entrar: (email: string, password: string) => Promise<void>;
   salir: () => Promise<void>;
   cambiarPassword: (actual: string, nueva: string) => Promise<void>;

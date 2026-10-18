@@ -19,7 +19,7 @@
  * se actualizan; lo ya existente en el resto de las tablas no se toca.
  */
 import { PrismaClient } from "@prisma/client";
-import * as bcrypt from "bcrypt";
+import { HORAS_ENLACE_ADMIN, asegurarAdminConInvitacion } from "./invitacion-admin";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -51,7 +51,30 @@ interface Data {
   riego_largo: Record<string, { ultimo: string | null; horas: number | null }>;
 }
 
+/** Primer admin (solo si no hay ninguno y está configurado): recibe un enlace de un solo uso, no una clave. */
+async function asegurarAdminInicial() {
+  const emailAdmin = process.env.ADMIN_INICIAL_EMAIL?.trim().toLowerCase();
+  if (!emailAdmin || (await prisma.usuario.count({ where: { rol: "admin", activo: true } })) > 0) return;
+  const enlace = await asegurarAdminConInvitacion(prisma, emailAdmin, process.env.ADMIN_INICIAL_NOMBRE ?? "Administrador");
+  console.log(
+    `
+Admin inicial: ${emailAdmin}
+Enlace para elegir su contraseña (un solo uso, vale ${HORAS_ENLACE_ADMIN} h):
+
+  ${enlace}
+`,
+  );
+}
+
 async function main() {
+  // Se corre en cada arranque de Docker: en una base que YA tiene un campo no se vuelve a sembrar
+  // (no se pisan bloques, plantillas ni registros editados). `SEED_FORZAR=true` lo fuerza.
+  if (process.env.SEED_FORZAR !== "true" && (await prisma.campo.count()) > 0) {
+    console.log("La base ya tiene datos: no se vuelve a sembrar (SEED_FORZAR=true lo fuerza).");
+    await asegurarAdminInicial();
+    return;
+  }
+
   const data = JSON.parse(
     readFileSync(join(__dirname, "seed-data.json"), "utf-8"),
   ) as Data;
@@ -226,23 +249,7 @@ async function main() {
     skipDuplicates: true,
   });
 
-  // Primer admin (solo si no hay ninguno y está configurado): entra con la
-  // clave inicial y la app le obliga a cambiarla. Ver también `npm run crear-admin`.
-  const emailAdmin = process.env.ADMIN_INICIAL_EMAIL?.trim().toLowerCase();
-  if (emailAdmin && (await prisma.usuario.count({ where: { rol: "admin", activo: true } })) === 0) {
-    await prisma.usuario.upsert({
-      where: { email: emailAdmin },
-      create: {
-        email: emailAdmin,
-        nombre: process.env.ADMIN_INICIAL_NOMBRE ?? "Administrador",
-        rol: "admin",
-        passwordHash: await bcrypt.hash("Corpia123", 12),
-        debeCambiarPassword: true,
-      },
-      update: { rol: "admin", activo: true },
-    });
-    console.log(`Admin inicial: ${emailAdmin} (clave Corpia123, debe cambiarla al entrar).`);
-  }
+  await asegurarAdminInicial();
 
   const [nBloques, nMeses, nClima, nEto, nAyuda] = await Promise.all([
     prisma.bloque.count(),

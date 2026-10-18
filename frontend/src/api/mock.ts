@@ -35,7 +35,10 @@ import type {
   Campo,
   CaudalimetroMes,
   ClimaDia,
+  CargaIcc,
   ComparacionRiego,
+  ResultadoCargaIcc,
+  RiegoIccDia,
   MesRegistro,
   EtoHistorico,
   EtoHistoricoInput,
@@ -626,6 +629,18 @@ function mockComparacionBase(campoId: string, desdeIso: string, hastaIso: string
     regado[r.bloqueId][idx] = { horas: r.horasRiego, fuente: "manual" };
   }
 
+  // Banco de pruebas: un informe del ICC cargado trae riego en días sin plan, para ver la fila
+  // «sin planificar» sin necesitar datos reales. Y, como en el backend, con riego real no hay simulado.
+  const conIcc = cargasIccMock.length > 0;
+  if (conIcc) {
+    const lunes = semanaDe(hoy()).lunes;
+    const sinPlan: [string, number, number][] = [["6252P", 0, 8], ["6505O", 0, 8], ["6505O", 2, 3.5], ["7001O", 1, 7.6]];
+    for (const [b, dia, horas] of sinPlan) {
+      const j = fechas.indexOf(sumarDias(lunes, dia));
+      if (j >= 0 && b in regado && !(planificado[b][j] && planificado[b][j]! > 0)) regado[b][j] = { horas, fuente: "icc_pro" };
+    }
+  }
+
   // Simulado: días ya cerrados (máx. 180 atrás) sin ningún registro real en el campo.
   const h = hoy();
   const ventanaDesde = sumarDias(h, -180);
@@ -634,7 +649,7 @@ function mockComparacionBase(campoId: string, desdeIso: string, hastaIso: string
   for (const b of bloques) {
     fechas.forEach((fecha, j) => {
       const plan = planificado[b][j];
-      if (!plan || plan <= 0 || conDatos.has(fecha) || fecha < ventanaDesde || fecha >= h) return;
+      if (conIcc || !plan || plan <= 0 || conDatos.has(fecha) || fecha < ventanaDesde || fecha >= h) return;
       simulado = true;
       const horas = simularHoras(b, fecha, plan);
       regado[b][j] = horas > 0 ? { horas, fuente: "simulado" } : null;
@@ -782,4 +797,82 @@ export function mockProgramaDiarioAuto(
 ): ProgramaDiarioAutoResultado {
   const caudalPorBloque = new Map(EXCEL.bloques.map((b) => [b.codigo, b.caudal_lts_seg]));
   return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Informe del ICC — solo para el banco de pruebas: el mock no lee el .xls,
+// arma un resultado verosímil y un detalle a partir del riego ya simulado.
+// ─────────────────────────────────────────────────────────────────────────────
+let cargasIccMock: CargaIcc[] = [];
+
+export function mockCargasIcc(): CargaIcc[] {
+  return cargasIccMock;
+}
+
+export function mockCargarInformeIcc(nombre: string): ResultadoCargaIcc {
+  if (!/\.xlsx?$/i.test(nombre)) {
+    throw new Error("El archivo no es un Excel (.xls) del ICC. Hay que subir el informe tal como lo exporta el ICC.");
+  }
+  const repetida = cargasIccMock.find((c) => c.nombreArchivo === nombre);
+  const lunes = semanaDe(hoy()).lunes;
+  const carga: CargaIcc = repetida ?? {
+    id: `mock-${Date.now()}`,
+    nombreArchivo: nombre,
+    cargadoEn: new Date().toISOString(),
+    cargadoPor: "Usuario de prueba",
+    filas: 197,
+    eventosNuevos: cargasIccMock.length ? 0 : 197,
+    eventosRepetidos: cargasIccMock.length ? 197 : 0,
+    desde: `${sumarDias(lunes, -1)}T22:21:18`,
+    hasta: `${lunes}T16:27:27`,
+    topeAlcanzado: false,
+  };
+  if (!repetida) cargasIccMock = [carga, ...cargasIccMock];
+  return { ...carga, yaCargado: !!repetida, diasConRiego: 1, bloquesConRiego: 14, horasRegadas: 85.3, noClasificados: 0, fallas: 1, riegosSinCierre: 0 };
+}
+
+export function mockDeshacerCargaIcc(cargaId: string): CargaIcc[] {
+  cargasIccMock = cargasIccMock.filter((c) => c.id !== cargaId);
+  return cargasIccMock;
+}
+
+export function mockRiegoIccDias(campoId: string, desde: string, hasta: string): RiegoIccDia[] {
+  if (!cargasIccMock.length) return [];
+  const { base, info } = mockComparacionBase(campoId, desde, hasta);
+  const caudalDe = new Map(info.map((b) => [b.codigo, b.caudalLs]));
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const filas: RiegoIccDia[] = [];
+  for (const b of base.bloques) {
+    for (const d of b.dias) {
+      if (d.regado <= 0) continue;
+      // Variación fija por bloque y día, para que la pantalla no cambie al recargar.
+      const semilla = [...`${b.bloqueId}${d.fecha}`].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7) / 997;
+      const ls = caudalDe.get(b.bloqueId) ?? 0;
+      const caudalBloque = ls > 0 ? r2(ls * 3.6) : null;
+      const esperado = semilla > 0.3 && caudalBloque ? r2(caudalBloque * 1.05) : 0;
+      const caudal = caudalBloque ? r2(caudalBloque * (0.72 + semilla * 0.4)) : null;
+      const cortado = semilla < 0.2;
+      filas.push({
+        bloqueId: b.bloqueId,
+        fecha: d.fecha,
+        nCiclos: cortado ? 2 : 1,
+        horasRegadas: d.regado,
+        horasReloj: d.regado,
+        horasContador: Math.min(d.regado, 2),
+        horasProgramadasIcc: 2,
+        pendienteMin: cortado ? Math.round(semilla * 200) : 0,
+        cortes: cortado ? 1 : 0,
+        sinCierre: false,
+        caudalM3h: caudal,
+        flujoEsperadoM3h: esperado,
+        desvCaudalPct: caudal && esperado ? Math.round(((caudal - esperado) * 1000) / esperado) / 10 : null,
+        caudalBloqueM3h: caudalBloque,
+        desvCaudalBloquePct: caudal && caudalBloque ? Math.round(((caudal - caudalBloque) * 1000) / caudalBloque) / 10 : null,
+        inicio: `${d.fecha}T08:30:00`,
+        fin: `${d.fecha}T10:30:00`,
+        observaciones: cortado ? "riego cortado" : null,
+      });
+    }
+  }
+  return filas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.bloqueId.localeCompare(b.bloqueId));
 }

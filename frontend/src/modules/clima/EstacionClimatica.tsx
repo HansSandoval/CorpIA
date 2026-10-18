@@ -61,6 +61,11 @@ export function EstacionClimatica() {
   return (
     <Shell titulo="Estación climática">
       <Stack>
+        {(climaQ.error || histQ.error) && (
+          <div role="alert" style={{ color: T.muted, fontFamily: FONT_SANS }}>
+            No se pudieron cargar todos los datos del clima. Recarga la página para reintentar.
+          </div>
+        )}
         <StatStrip>
           <Stat label="ETo última lectura" value={ult?.eto?.toFixed(2) ?? "—"} unit="mm/día" hint={ult?.fecha.slice(5)} accent={T.crop} />
           <Stat label="ETo promedio 30 días" value={prom30 ? prom30.toFixed(2) : "—"} unit="mm/día" />

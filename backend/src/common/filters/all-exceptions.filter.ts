@@ -19,6 +19,8 @@ interface RespuestaError {
   path: string;
 }
 
+const MENSAJE_NO_DISPONIBLE = "El servicio no está disponible por un momento. Reintenta en unos segundos.";
+
 const MENSAJES_CUERPO: Record<string, { status: number; error: string; message: string }> = {
   "entity.too.large": { status: 413, error: "Payload Too Large", message: "El cuerpo de la solicitud es demasiado grande." },
   "entity.parse.failed": { status: 400, error: "Bad Request", message: "El cuerpo de la solicitud no es JSON válido." },
@@ -105,6 +107,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return { status, error, message, logAsError: status >= 500 };
     }
 
+    // Multer (subida de archivos) lanza MulterError fuera de HttpException cuando el formulario viene mal armado
+    // (campo con otro nombre, demasiados archivos…): es culpa del cliente → 4xx, no 500.
+    if (typeof exception === "object" && exception !== null && (exception as { name?: unknown }).name === "MulterError") {
+      const code = String((exception as { code?: unknown }).code ?? "");
+      return code === "LIMIT_FILE_SIZE"
+        ? { status: 413, error: "Payload Too Large", message: "El archivo es demasiado grande.", logAsError: false }
+        : { status: 400, error: "Bad Request", message: "El formulario de subida no es válido (se espera un solo archivo en el campo «archivo»).", logAsError: false };
+    }
+
     // Prisma: nunca reenviar el mensaje crudo (trae SQL/columnas/rutas).
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       switch (exception.code) {
@@ -112,6 +123,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
           return { status: 409, error: "Conflict", message: "El registro ya existe.", logAsError: false };
         case "P2025": // record not found (update/delete sobre algo que no existe)
           return { status: 404, error: "Not Found", message: "El registro no existe.", logAsError: false };
+        // Base caída, reiniciándose o saturada: no es un error de programa, es indisponibilidad temporal → 503.
+        case "P1001": // no alcanza el servidor
+        case "P1002": // el servidor no respondió a tiempo
+        case "P1008": // la operación excedió el tiempo
+        case "P1017": // el servidor cerró la conexión
+        case "P2024": // sin conexiones libres en el pool
+          return { status: 503, error: "Service Unavailable", message: MENSAJE_NO_DISPONIBLE, logAsError: true };
+        case "P2034": // choque de transacciones: reintentar resuelve
+          return { status: 409, error: "Conflict", message: "Otra persona modificó lo mismo a la vez. Reintenta.", logAsError: false };
         case "P2003": // FK inválida
           return { status: 400, error: "Bad Request", message: "Referencia inválida.", logAsError: false };
         default:
@@ -123,9 +143,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
           };
       }
     }
+    if (exception instanceof Prisma.PrismaClientInitializationError) {
+      return { status: 503, error: "Service Unavailable", message: MENSAJE_NO_DISPONIBLE, logAsError: true };
+    }
+    // statement_timeout / lock_timeout del rol de la API (ver ops/postgres/init/01-roles.sh): la base cortó una consulta lenta.
+    if (exception instanceof Prisma.PrismaClientUnknownRequestError && /statement timeout|lock timeout|Can't reach database|Connection refused|terminating connection/i.test(exception.message)) {
+      return { status: 503, error: "Service Unavailable", message: MENSAJE_NO_DISPONIBLE, logAsError: true };
+    }
     if (
       exception instanceof Prisma.PrismaClientValidationError ||
-      exception instanceof Prisma.PrismaClientInitializationError ||
       exception instanceof Prisma.PrismaClientUnknownRequestError
     ) {
       return { status: 500, error: "Internal Server Error", message: "Error de base de datos.", logAsError: true };

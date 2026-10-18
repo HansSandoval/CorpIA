@@ -411,6 +411,19 @@ export function CambiarPasswordModal({ onCerrar }: { onCerrar: () => void }) {
   );
 }
 
+export function ServicioCaido({ alReintentar }: { alReintentar: () => void }) {
+  return (
+    <div role="alert" style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: T.bg, fontFamily: FONT_SANS, color: T.muted }}>
+      <div style={{ textAlign: "center", display: "grid", gap: 12, justifyItems: "center" }}>
+        El servicio no está disponible por un momento.
+        <button type="button" onClick={alReintentar} style={{ fontFamily: FONT_SANS, fontSize: 13, padding: "8px 16px", border: `1px solid ${T.line}`, borderRadius: 4, background: "#fff", color: T.ink, cursor: "pointer" }}>
+          Reintentar
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Cargando() {
   return (
     <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: T.bg, fontFamily: FONT_MONO, fontSize: 12, color: T.muted }}>

@@ -87,6 +87,21 @@ export function moverSemana(s: Semana, delta: number): Semana {
   return semanaDe(fmt(d));
 }
 
+/**
+ * Mes (`YYYY-MM`) al que pertenece una semana: el de su jueves, como la
+ * numeración ISO. Una semana que cruza de mes cuenta para el mes donde caen
+ * más de sus días, así cada semana tiene un único mes.
+ */
+export function mesDeSemana(s: Semana): string {
+  return s.dias[3].slice(0, 7);
+}
+
+/** Primera semana que empieza (lunes) dentro del mes `YYYY-MM`; su jueves siempre cae en ese mismo mes. */
+export function primeraSemanaDelMes(anioMes: string): Semana {
+  const con1 = semanaDe(`${anioMes}-01`);
+  return con1.lunes.slice(0, 7) === anioMes ? con1 : moverSemana(con1, 1);
+}
+
 export function etiquetaDiaCorta(iso: string): { dia: string; num: number } {
   const d = parse(iso);
   return { dia: NOM_DIA[(d.getUTCDay() + 6) % 7], num: d.getUTCDate() };

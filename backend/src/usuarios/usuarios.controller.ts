@@ -48,6 +48,12 @@ export class UsuariosController {
     return this.auditoria.listar(limite, usuarioId);
   }
 
+  /** Manda un correo de prueba al correo del propio admin: así se comprueba el SMTP sin crear cuentas. */
+  @Post("probar-correo")
+  probarCorreo(@UsuarioActual() actor: UsuarioAutenticado) {
+    return this.usuarios.probarCorreo(actor);
+  }
+
   @Post()
   crear(@Body() dto: UsuarioCrearDto, @UsuarioActual() actor: UsuarioAutenticado, @Req() req: Request) {
     return this.usuarios.crear(dto, { actor, ip: ipDe(req) });

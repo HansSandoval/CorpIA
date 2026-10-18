@@ -12,6 +12,9 @@ import { CAMPO_CODIGO, PrismaFalso } from "./prisma-falso";
 
 const CLAVE = "ClaveBuena123";
 
+// bcrypt (costo 12) por cada cuenta creada: con la máquina ocupada (suite completa en paralelo) 5 s no alcanzan.
+jest.setTimeout(30_000);
+
 describe("Auth, roles y usuarios (Prisma en memoria)", () => {
   let app: INestApplication;
   let db: PrismaFalso;
@@ -30,6 +33,7 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
     db.agregarUsuario({ email: "nuevo@test.cl", passwordHash: inicial, rol: "general", debeCambiarPassword: true });
     db.agregarUsuario({ email: "bloqueable@test.cl", passwordHash: hash, rol: "general" });
     db.agregarUsuario({ email: "olvido@test.cl", passwordHash: hash, rol: "auditor" });
+    db.agregarUsuario({ email: "reseteable@test.cl", passwordHash: hash, rol: "auditor" });
 
     const ref = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
@@ -45,10 +49,18 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
       tokenCorreo = token;
       return true;
     });
-    jest.spyOn(correo, "bienvenida").mockResolvedValue(true);
+    // Invitaciones: el spy guarda a quién y con qué token salió el correo; `correoCae` simula un SMTP caído.
+    jest.spyOn(correo, "invitacion").mockImplementation(async (para, _nombre, token) => {
+      invitaciones.push({ para, token });
+      return !correoCae;
+    });
   });
 
   afterAll(() => app.close());
+
+  const invitaciones: { para: string; token: string }[] = [];
+  let correoCae = false;
+  const ultimaInvitacion = (para: string) => [...invitaciones].reverse().find((i) => i.para === para);
 
   const http = () => request(app.getHttpServer());
 
@@ -184,7 +196,7 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
       await http().get("/usuarios").set("Cookie", await entrar("admin@test.cl")).expect(200);
     });
 
-    it("admin crea un usuario que entra con Corpia123 y debe cambiarla", async () => {
+    it("admin crea un usuario: no existe una clave inicial; recibe un enlace por correo y elige la suya", async () => {
       const admin = await entrar("admin@test.cl");
       const res = await http()
         .post("/usuarios")
@@ -194,8 +206,77 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
         .expect(201);
       expect(res.body.email).toBe("maria@test.cl");
       expect(res.body.debeCambiarPassword).toBe(true);
-      const login = await http().post("/auth/login").set("x-corpia", "1").send({ email: "maria@test.cl", password: "Corpia123" });
-      expect(login.body.usuario.debeCambiarPassword).toBe(true);
+      // El correo salió: el enlace NO viaja en la respuesta (solo por correo).
+      expect(res.body.correoEnviado).toBe(true);
+      expect(res.body.enlaceInvitacion).toBeUndefined();
+      expect(res.body.horasEnlace).toBe(72);
+      expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|Corpia123/);
+
+      // La clave "Corpia123" (la antigua inicial) ya no abre cuentas nuevas.
+      await http().post("/auth/login").set("x-corpia", "1").send({ email: "maria@test.cl", password: "Corpia123" }).expect(401);
+
+      // Con el token del correo elige su contraseña y entra.
+      const inv = ultimaInvitacion("maria@test.cl")!;
+      expect(inv.token.length).toBeGreaterThanOrEqual(40);
+      expect(db.tokens.some((t) => t.tokenHash === inv.token)).toBe(false); // solo se guarda la huella
+      await http().post("/auth/restablecer-password").set("x-corpia", "1").send({ token: inv.token, nueva: "MiClaveRiego2026" }).expect(200);
+      const login = await http().post("/auth/login").set("x-corpia", "1").send({ email: "maria@test.cl", password: "MiClaveRiego2026" }).expect(200);
+      expect(login.body.usuario.debeCambiarPassword).toBe(false);
+      // El enlace sirve una sola vez.
+      await http().post("/auth/restablecer-password").set("x-corpia", "1").send({ token: inv.token, nueva: "OtraClave2026Riego" }).expect(400);
+    });
+
+    it("si el correo no puede salir (SMTP caído), el enlace viene en la respuesta para entregarlo a mano", async () => {
+      const admin = await entrar("admin@test.cl");
+      correoCae = true;
+      try {
+        const res = await http()
+          .post("/usuarios")
+          .set("Cookie", admin)
+          .set("x-corpia", "1")
+          .send({ nombre: "Sin Correo", email: "sincorreo@test.cl", rol: "auditor" })
+          .expect(201);
+        expect(res.body.correoEnviado).toBe(false);
+        expect(res.body.enlaceInvitacion).toMatch(/\/\?restablecer=[\w-]{40,}$/);
+        // Ese enlace funciona.
+        const token = decodeURIComponent(res.body.enlaceInvitacion.split("restablecer=")[1]);
+        await http().post("/auth/restablecer-password").set("x-corpia", "1").send({ token, nueva: "ClaveSegura2026X" }).expect(200);
+      } finally {
+        correoCae = false;
+      }
+    });
+
+    it("un equipo entero puede elegir su contraseña desde la misma oficina (misma IP) sin toparse con el límite", async () => {
+      const admin = await entrar("admin@test.cl");
+      const correos = Array.from({ length: 12 }, (_, i) => `equipo${i + 1}@test.cl`);
+      for (const email of correos) {
+        await http().post("/usuarios").set("Cookie", admin).set("x-corpia", "1").send({ nombre: "Equipo", email, rol: "auditor" }).expect(201);
+      }
+      const resultados = await Promise.all(
+        correos.map((email, i) =>
+          http().post("/auth/restablecer-password").set("x-corpia", "1").send({ token: ultimaInvitacion(email)!.token, nueva: `ClaveEquipo${i}Riego26` }),
+        ),
+      );
+      expect(resultados.map((r) => r.status)).toEqual(correos.map(() => 200)); // con el límite de 5 antiguo, 7 de 12 daban 429
+    }, 40_000); // 24 hashes bcrypt (costo real) en secuencia y en paralelo
+
+    it("restablecer la clave de alguien: la anterior deja de servir, sus sesiones se cierran y recibe un enlace nuevo", async () => {
+      const admin = await entrar("admin@test.cl");
+      const suya = await entrar("reseteable@test.cl");
+      const g = db.usuarios.find((u) => u.email === "reseteable@test.cl")!;
+      const res = await http().post(`/usuarios/${g.id}/restablecer-password`).set("Cookie", admin).set("x-corpia", "1").expect(201);
+      expect(res.body.correoEnviado).toBe(true);
+      await http().get(`/campos/${CAMPO_CODIGO}/bloques`).set("Cookie", suya).expect(401);
+      await http().post("/auth/login").set("x-corpia", "1").send({ email: "reseteable@test.cl", password: CLAVE }).expect(401);
+      const inv = ultimaInvitacion("reseteable@test.cl")!;
+      await http().post("/auth/restablecer-password").set("x-corpia", "1").send({ token: inv.token, nueva: "NuevaClaveSegura2026" }).expect(200);
+      await http().post("/auth/login").set("x-corpia", "1").send({ email: "reseteable@test.cl", password: "NuevaClaveSegura2026" }).expect(200);
+    });
+
+    it("solo un admin puede probar el correo, y la prueba sale al correo del propio admin", async () => {
+      await http().post("/usuarios/probar-correo").set("Cookie", await entrar("general@test.cl")).set("x-corpia", "1").expect(403);
+      const res = await http().post("/usuarios/probar-correo").set("Cookie", await entrar("admin@test.cl")).set("x-corpia", "1").expect(201);
+      expect(res.body).toEqual({ enviado: false, smtpConfigurado: false }); // en los tests no hay SMTP
     });
 
     it("correo duplicado -> 409; admin_campo sin campo -> 400", async () => {

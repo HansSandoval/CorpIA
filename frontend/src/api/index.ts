@@ -2,7 +2,7 @@
  * Superficie pública de la API. Los módulos importan solo de acá.
  * Con VITE_USE_MOCK=true (default) devuelve datos locales; si no, llama al backend.
  */
-import { USE_MOCK, demora, http, send } from "./client";
+import { USE_MOCK, demora, http, send, subir } from "./client";
 import * as mock from "./mock";
 import type {
   AutoPlanRequest,
@@ -22,7 +22,10 @@ import type {
   ProgramaDiarioAutoRequest,
   ProgramaDiarioAutoResultado,
   ProgramaDiarioInput,
+  CargaIcc,
   ComparacionRiego,
+  ResultadoCargaIcc,
+  RiegoIccDia,
   EnviarResumenInput,
   EnviarResumenResultado,
   ResumenEjecutivo,
@@ -106,6 +109,28 @@ export const api = {
     return USE_MOCK
       ? demora(mock.mockTendenciaRiego(campoId, semanas, lunes))
       : http(`/campos/${campoId}/riego/tendencia`, { semanas, lunes });
+  },
+  /** Informes del ICC ya cargados, del más reciente al más antiguo. */
+  cargasIcc(campoId: string): Promise<CargaIcc[]> {
+    return USE_MOCK ? demora(mock.mockCargasIcc()) : http(`/campos/${campoId}/riego/icc/cargas`);
+  },
+  /** Sube el informe `.xls` del ICC. Solo administrador y administrador de campo. */
+  cargarInformeIcc(campoId: string, archivo: File): Promise<ResultadoCargaIcc> {
+    return USE_MOCK
+      ? demora(null, 500).then(() => mock.mockCargarInformeIcc(archivo.name))
+      : subir(`/campos/${campoId}/riego/icc/cargas`, "archivo", archivo);
+  },
+  /** Deshace una carga: el riego vuelve a como estaba antes de subirla. */
+  deshacerCargaIcc(campoId: string, cargaId: string): Promise<CargaIcc[]> {
+    return USE_MOCK
+      ? demora(mock.mockDeshacerCargaIcc(cargaId))
+      : send("DELETE", `/campos/${campoId}/riego/icc/cargas/${cargaId}`);
+  },
+  /** Detalle del ICC por bloque y día: horas por reloj y contador, cortes y caudal. */
+  riegoIccDias(campoId: string, desde: string, hasta: string): Promise<RiegoIccDia[]> {
+    return USE_MOCK
+      ? demora(mock.mockRiegoIccDias(campoId, desde, hasta))
+      : http(`/campos/${campoId}/riego/icc/dias`, { desde, hasta });
   },
   /** Resumen ejecutivo por secciones (riego, clima…). Sin `lunes`, la semana del último día cerrado. */
   resumenEjecutivo(campoId: string, lunes?: string): Promise<ResumenEjecutivo> {

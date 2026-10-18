@@ -10,8 +10,15 @@ import type { LoginResultado } from "../contracts";
 
 // Límites por IP en las rutas sensibles (además del bloqueo por cuenta tras 5 fallos).
 const LIMITE_LOGIN = { default: { limit: Number(process.env.LOGIN_LIMITE_POR_MINUTO ?? 10), ttl: 60_000 } };
+// «Olvidé mi contraseña» MANDA un correo: es la ruta que se podría usar para inundar un buzón, por eso es estricta.
 const LIMITE_RECUPERACION = {
   default: { limit: Number(process.env.RECUPERACION_LIMITE_15MIN ?? 5), ttl: 15 * 60_000 },
+};
+// Elegir la contraseña con un enlace NO manda nada y el enlace es un secreto de 256 bits de un solo uso
+// (adivinarlo es imposible), así que el límite es holgado: cuando un administrador da de alta a todo un
+// equipo, varias personas eligen su contraseña desde la misma oficina (la misma IP) casi a la vez.
+const LIMITE_RESTABLECER = {
+  default: { limit: Number(process.env.RESTABLECER_LIMITE_15MIN ?? 120), ttl: 15 * 60_000 },
 };
 
 @Controller("auth")
@@ -73,7 +80,7 @@ export class AuthController {
 
   @Post("restablecer-password")
   @HttpCode(200)
-  @Throttle(LIMITE_RECUPERACION)
+  @Throttle(LIMITE_RESTABLECER)
   async restablecer(@Body() body: RestablecerPasswordDto, @Req() req: Request) {
     await this.auth.restablecerPassword(body.token, body.nueva, { ip: ipDe(req) });
     return { mensaje: "Contraseña actualizada. Ya puedes iniciar sesión." };

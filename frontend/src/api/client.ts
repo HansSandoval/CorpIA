@@ -88,6 +88,20 @@ export function send<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: strin
   return pedir<T>(method, urlApi(path), body);
 }
 
+/** POST de un archivo (multipart). El navegador pone el Content-Type con su límite; acá no se fija. */
+export async function subir<T>(path: string, campo: string, archivo: File): Promise<T> {
+  const cuerpo = new FormData();
+  cuerpo.append(campo, archivo, archivo.name);
+  const res = await fetch(urlApi(path).toString(), {
+    method: "POST",
+    headers: { Accept: "application/json", "X-CorpIA": "1" },
+    credentials: "include",
+    body: cuerpo,
+  });
+  if (!res.ok) throw await errorDe(res);
+  return res.json() as Promise<T>;
+}
+
 /** Simula la latencia de red para que el mock se sienta como la API real. */
 export function demora<T>(valor: T, ms = 120): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(valor), ms));

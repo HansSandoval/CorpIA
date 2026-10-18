@@ -4,3 +4,10 @@ dist
 .env.*
 !.env.example
 npm-debug.log*
+*.log
+.git
+Dockerfile
+src/**/*.test.ts
+prueba.html
+src/pruebas
+*.tsbuildinfo

@@ -34,7 +34,10 @@ export function useProgramaDiario(
   bloquesPorSectorFecha?: (fecha: string) => Record<string, string[]>,
   onMoverEntreDias?: (codigo: string, deFecha: string, aFecha: string) => void,
 ) {
-  const q = useAsync(() => api.programaDiario(campoId, fecha), [campoId, fecha]);
+  // `intento`: permite volver a pedir el día si falló. Mientras falla NO se muestra una tabla vacía editable: guardarla
+  // pisaría con un programa en blanco el que ya existe en el servidor.
+  const [intento, setIntento] = useState(0);
+  const q = useAsync(() => api.programaDiario(campoId, fecha), [campoId, fecha, intento]);
   // Sin permiso de edición se puede ver el programa (incluido el automático
   // propuesto) pero no modificarlo ni guardarlo.
   const { soloLectura } = useCampo();
@@ -197,6 +200,8 @@ export function useProgramaDiario(
 
   return {
     cargando: q.loading,
+    errorCarga: q.error ? "No se pudo cargar el programa de este día." : null,
+    recargar: () => setIntento((i) => i + 1),
     turnos,
     nota,
     setNota,

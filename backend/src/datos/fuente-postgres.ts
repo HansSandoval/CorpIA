@@ -253,12 +253,14 @@ export class FuentePostgres implements FuenteDatos {
     for (const b of await this.bloques(campoId)) out[b.codigo] = { ultimo: null, horas: null };
     if (!uuid) return out;
     // Por bloque, recorriendo el índice (bloque, fecha) hacia atrás hasta el
-    // primer riego largo: no depende del tamaño del historial.
+    // primer riego largo: no depende del tamaño del historial. Solo hasta hoy:
+    // un riego real no tiene fecha futura (los datos de prueba se fechan en 2040).
+    const hoy = hoyLocal();
     const filas = await this.prisma.$queryRaw<{ codigo: string; fecha: Date; horas: number }[]>`
       SELECT b.codigo, u.fecha, u.horas_riego::float8 AS horas
       FROM bloques b CROSS JOIN LATERAL (
         SELECT r.fecha, r.horas_riego FROM registro_riego r
-        WHERE r.bloque_id = b.id AND r.es_riego_largo
+        WHERE r.bloque_id = b.id AND r.es_riego_largo AND r.fecha <= ${hoy}::date
         ORDER BY r.fecha DESC LIMIT 1) u
       WHERE b.campo_id = ${uuid}::uuid`;
     for (const f of filas) out[f.codigo] = { ultimo: iso(f.fecha), horas: f.horas };

@@ -46,10 +46,13 @@ function esArrayDe7(v: unknown, item: (x: unknown) => boolean): boolean {
 }
 
 /** `YYYY-MM-DD`, fecha civil real (rechaza 2024-02-30, mes 13, etc). */
+/** Años que la app puede manejar: fuera de este rango (p. ej. 9999-12-31) el cálculo de semanas desbordaba (500). */
+const ANIO_MIN = 1990;
+const ANIO_MAX = 2100;
 export const IsIsoDate = validador(
   "isIsoDate",
-  (v) => esFechaIsoValida(v),
-  "debe ser una fecha YYYY-MM-DD válida",
+  (v) => esFechaIsoValida(v) && Number(v.slice(0, 4)) >= ANIO_MIN && Number(v.slice(0, 4)) <= ANIO_MAX,
+  `debe ser una fecha YYYY-MM-DD válida (años ${ANIO_MIN}–${ANIO_MAX})`,
 );
 
 /** Array de exactamente 7 posiciones (lun→dom), cada una `null` o número finito. */

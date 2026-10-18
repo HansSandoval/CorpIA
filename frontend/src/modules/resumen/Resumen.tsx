@@ -17,7 +17,6 @@ import { useAuth } from "@/context/AuthProvider";
 import { api, type DatosResumenRiego, type ResumenCampo, type ResumenEjecutivo, type SeccionResumen } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { fechaLarga, isoHoy, NOM_MES, semanaDe, sumarDias } from "@/lib/semana";
-import { descargarResumenPdf } from "@/lib/reporteResumenPdf";
 import { PanelRiego } from "./PanelRiego";
 import { EnviarResumenModal } from "./EnviarResumenModal";
 
@@ -43,6 +42,8 @@ export function Resumen() {
     if (!r) return;
     setGenerandoPdf(true);
     try {
+      // La librería de PDF es pesada: se baja recién al generar el informe.
+      const { descargarResumenPdf } = await import("@/lib/reporteResumenPdf");
       await descargarResumenPdf(r);
     } finally {
       setGenerandoPdf(false);

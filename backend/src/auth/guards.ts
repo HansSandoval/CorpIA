@@ -37,6 +37,15 @@ export const UsuarioActual = createParamDecorator((_d: unknown, ctx: ExecutionCo
   return ctx.switchToHttp().getRequest<RequestAutenticado>().usuario!;
 });
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Forma esperada del JWT de sesión: `sub` UUID, `tv` entero y caducidad (`exp`) obligatoria. */
+export function payloadValido(p: unknown): p is PayloadSesion {
+  if (typeof p !== "object" || p === null) return false;
+  const { sub, tv, exp } = p as Record<string, unknown>;
+  return typeof sub === "string" && UUID.test(sub) && (tv === undefined || (Number.isInteger(tv) && (tv as number) >= 0)) && typeof exp === "number";
+}
+
 /** Resuelve la sesión del request (cookie o Bearer) o lanza 401. Compartido por todos los guards. */
 @Injectable()
 export class SesionResolver {
@@ -55,6 +64,8 @@ export class SesionResolver {
     } catch {
       throw new UnauthorizedException("Tu sesión expiró. Inicia sesión de nuevo.");
     }
+    // Aunque la firma sea válida, el contenido se valida: un `sub` que no sea un UUID llegaba a Prisma y daba 500.
+    if (!payloadValido(payload)) throw new UnauthorizedException("Tu sesión ya no es válida. Inicia sesión de nuevo.");
     const usuario = await this.auth.usuarioDeSesion(payload.sub, payload.tv ?? 0);
     if (!usuario) throw new UnauthorizedException("Tu sesión ya no es válida. Inicia sesión de nuevo.");
     req.usuario = usuario;

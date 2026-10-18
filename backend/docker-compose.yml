@@ -1,3 +1,9 @@
+# Solo para DESARROLLO: una base Postgres local (puerto 5432 solo en este equipo).
+#   npm run db:up        # levanta la base
+#   npm run db:setup     # crea el esquema y siembra
+#
+# La instalación de producción (API + web + base + respaldos) está en el docker-compose.yml de la
+# raíz del proyecto; la guía, en docs/DESPLIEGUE.md.
 services:
   db:
     image: postgres:17
@@ -6,6 +12,8 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en backend/.env}
       POSTGRES_DB: ${POSTGRES_DB:-riego}
+    ports:
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -13,50 +21,6 @@ services:
       retries: 10
     volumes:
       - riego_data:/var/lib/postgresql/data
-
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-riego}
-      PORT: 3000
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
-      # Obligatorio: sin un JWT_SECRET real (≥32 caracteres) la API no arranca.
-      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en backend/.env}
-      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
-      TRUST_PROXY: "1"
-      COOKIE_SECURE: ${COOKIE_SECURE:-false} # true cuando se sirva por HTTPS
-      APP_URL: ${APP_URL:-http://localhost:8080}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      # Riego simulado (demo hasta conectar el ICC): apagado salvo que se pida.
-      RIEGO_SIMULADO: ${RIEGO_SIMULADO:-false}
-      ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
-      ADMIN_INICIAL_NOMBRE: ${ADMIN_INICIAL_NOMBRE:-}
-      TZ: America/Santiago
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "3000:3000"
-
-  frontend:
-    build:
-      context: ../frontend
-      dockerfile: Dockerfile
-      args:
-        VITE_USE_MOCK: "false"
-        VITE_API_URL: /api
-    depends_on:
-      - api
-    ports:
-      - "8080:80"
 
 volumes:
   riego_data:

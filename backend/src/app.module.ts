@@ -7,6 +7,7 @@ import { CamposModule } from "./campos/campos.module";
 import { PlanificacionModule } from "./planificacion/planificacion.module";
 import { ProgramaDiarioModule } from "./programa-diario/programa-diario.module";
 import { RiegoModule } from "./riego/riego.module";
+import { InformeIccModule } from "./informe-icc/informe-icc.module";
 import { ClimaModule } from "./clima/clima.module";
 import { AuthModule } from "./auth/auth.module";
 import { IntegracionesModule } from "./integraciones/integraciones.module";
@@ -33,6 +34,7 @@ import { SaludModule } from "./salud/salud.module";
     PlanificacionModule,
     ProgramaDiarioModule,
     RiegoModule,
+    InformeIccModule, // carga del informe .xls del ICC
     ClimaModule,
     SaludModule, // GET /salud — monitoreo, sin sesión
     ResumenModule, // resumen ejecutivo (panel, correo, PDF) — por secciones

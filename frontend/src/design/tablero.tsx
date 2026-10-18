@@ -4,6 +4,7 @@
  * series, tablas), así un área nueva (fertilización…) se ve bien sin
  * componentes propios — `PanelSeccion` la arma sola.
  */
+import { NumeroAnimado } from "./motion/NumeroAnimado";
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, FlaskConical } from "lucide-react";
 import {
@@ -216,7 +217,7 @@ function Kpi({ kpi }: { kpi: KpiReporte }) {
             letterSpacing: -0.5,
           }}
         >
-          {kpi.valor}
+          <NumeroAnimado texto={kpi.valor} />
         </span>
         {kpi.unidad && <span style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.faint }}>{kpi.unidad}</span>}
       </div>

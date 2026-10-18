@@ -1,7 +1,7 @@
 /**
  * Administración de usuarios — solo rol admin (el backend también lo exige).
- * Crear (entra con Corpia123 y debe cambiarla), editar rol/campos, restablecer
- * clave, desactivar/reactivar (baja lógica) y bitácora de auditoría.
+ * Crear (la persona recibe un enlace por correo para elegir su contraseña), editar
+ * rol/campos, restablecer clave, desactivar/reactivar (baja lógica) y bitácora de auditoría.
  */
 import { useMemo, useState, type FormEvent } from "react";
 import { KeyRound, Pencil, Plus, Power, X } from "lucide-react";
@@ -11,7 +11,7 @@ import { useAsync } from "@/lib/useAsync";
 import { useAuth } from "@/context/AuthProvider";
 import { usuariosApi } from "@/api/auth";
 import { ApiError } from "@/api/client";
-import { ROL_DESCRIPCION, ROL_ETIQUETA, type RolUsuario, type UsuarioAdmin } from "@/api";
+import { ROL_DESCRIPCION, ROL_ETIQUETA, type RolUsuario, type UsuarioAdmin, type UsuarioConInvitacion } from "@/api";
 import { Aviso, BotonPrimario, Campo, Entrada } from "../auth/PantallasAuth";
 
 const ROLES: RolUsuario[] = ["admin", "general", "admin_campo", "auditor"];
@@ -60,6 +60,38 @@ export function Usuarios() {
   const [editando, setEditando] = useState<UsuarioAdmin | "nuevo" | null>(null);
   const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
   const [filtro, setFiltro] = useState("");
+  /** Enlace de invitación que NO pudo salir por correo: se muestra una vez para entregarlo a mano. */
+  const [entrega, setEntrega] = useState<{ nombre: string; enlace: string; horas: number } | null>(null);
+  const [probando, setProbando] = useState(false);
+
+  /** Resultado de crear / restablecer: avisa si el correo salió o muestra el enlace. */
+  const resultadoInvitacion = (r: UsuarioConInvitacion, texto: string) => {
+    if (r.correoEnviado) {
+      setEntrega(null);
+      setAviso({ tono: "ok", texto: `${texto} Se le envió un correo con el enlace para elegir su contraseña.` });
+    } else if (r.enlaceInvitacion) {
+      setEntrega({ nombre: r.nombre, enlace: r.enlaceInvitacion, horas: r.horasEnlace });
+      setAviso({ tono: "error", texto: `${texto} El correo no pudo salir: entrega el enlace a mano.` });
+    }
+    setRecarga((n) => n + 1);
+  };
+
+  const probarCorreo = async () => {
+    setProbando(true);
+    setAviso(null);
+    try {
+      const r = await usuariosApi.probarCorreo();
+      setAviso(
+        r.enviado
+          ? { tono: "ok", texto: `Correo de prueba enviado a ${yo?.email ?? "tu correo"}.` }
+          : { tono: "error", texto: r.smtpConfigurado ? "El servidor de correo rechazó el envío: revisa SMTP_USER, SMTP_PASS y SMTP_FROM." : "El envío de correos no está configurado (falta SMTP_HOST en el servidor)." },
+      );
+    } catch (e) {
+      setAviso({ tono: "error", texto: mensajeDe(e) });
+    } finally {
+      setProbando(false);
+    }
+  };
 
   const nombreCampo = useMemo(() => new Map((camposQ.data ?? []).map((c) => [c.id, c.nombre])), [camposQ.data]);
   const lista = (usuariosQ.data ?? []).filter((u) =>
@@ -87,6 +119,14 @@ export function Usuarios() {
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={() => void probarCorreo()}
+            disabled={probando}
+            title="Envía un correo de prueba a tu propio correo"
+            style={{ fontFamily: FONT_MONO, fontSize: 11, padding: "6px 12px", borderRadius: 3, cursor: "pointer", border: `1px solid ${T.line}`, background: T.surface, color: T.inkSoft, opacity: probando ? 0.6 : 1 }}
+          >
+            {probando ? "enviando…" : "probar correo"}
+          </button>
           {(["usuarios", "bitacora"] as const).map((p) => (
             <button
               key={p}
@@ -109,6 +149,7 @@ export function Usuarios() {
       </div>
 
       {aviso && <Aviso tono={aviso.tono}>{aviso.texto}</Aviso>}
+      {entrega && <EnlaceEntrega entrega={entrega} onCerrar={() => setEntrega(null)} />}
 
       {pestana === "usuarios" ? (
         <Section
@@ -166,7 +207,7 @@ export function Usuarios() {
                       <td style={td}>
                         {u.activo ? <Etiqueta texto="activo" tono="ok" /> : <Etiqueta texto="desactivado" tono="neutro" />}
                         {u.bloqueado && <Etiqueta texto="bloqueado" tono="alerta" />}
-                        {u.debeCambiarPassword && u.activo && <Etiqueta texto="clave inicial" tono="agua" />}
+                        {u.debeCambiarPassword && u.activo && <Etiqueta texto="sin elegir contraseña" tono="agua" />}
                       </td>
                       <td style={{ ...td, fontFamily: FONT_MONO, fontSize: 11, color: T.inkSoft }}>{fechaHora(u.ultimoAcceso)}</td>
                       <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>
@@ -174,8 +215,11 @@ export function Usuarios() {
                           <GhostButton onClick={() => setEditando(u)}><Pencil size={12} /></GhostButton>
                           <GhostButton
                             onClick={() =>
-                              window.confirm(`¿Restablecer la contraseña de ${u.nombre} a la inicial (Corpia123)? Sus sesiones se cerrarán y deberá cambiarla al entrar.`) &&
-                              void accion(() => usuariosApi.restablecerPassword(u.id), `Contraseña de ${u.nombre} restablecida a Corpia123. Se le envió un correo.`)
+                              window.confirm(`¿Restablecer el acceso de ${u.nombre}? Su contraseña actual deja de servir, sus sesiones se cerrarán y recibirá un enlace para elegir una nueva.`) &&
+                              void usuariosApi
+                                .restablecerPassword(u.id)
+                                .then((r) => resultadoInvitacion(r, `Acceso de ${u.nombre} restablecido.`))
+                                .catch((e) => setAviso({ tono: "error", texto: mensajeDe(e) }))
                             }
                           >
                             <KeyRound size={12} />
@@ -241,6 +285,10 @@ export function Usuarios() {
             setAviso({ tono: "ok", texto });
             setRecarga((n) => n + 1);
           }}
+          onInvitado={(r) => {
+            setEditando(null);
+            resultadoInvitacion(r, `Usuario ${r.email} creado.`);
+          }}
         />
       )}
     </main>
@@ -253,12 +301,14 @@ function FormUsuario({
   esYo,
   onCerrar,
   onGuardado,
+  onInvitado,
 }: {
   inicial: UsuarioAdmin | null;
   campos: { id: string; nombre: string }[];
   esYo: boolean;
   onCerrar: () => void;
   onGuardado: (mensaje: string) => void;
+  onInvitado: (r: UsuarioConInvitacion) => void;
 }) {
   const [nombre, setNombre] = useState(inicial?.nombre ?? "");
   const [email, setEmail] = useState(inicial?.email ?? "");
@@ -281,8 +331,7 @@ function FormUsuario({
         await usuariosApi.editar(inicial.id, datos);
         onGuardado(`Cambios de ${datos.nombre} guardados.`);
       } else {
-        await usuariosApi.crear(datos);
-        onGuardado(`Usuario ${datos.email} creado. Entra con la contraseña inicial Corpia123 y deberá cambiarla; se le envió un correo.`);
+        onInvitado(await usuariosApi.crear(datos));
       }
     } catch (err) {
       setError(mensajeDe(err));
@@ -363,11 +412,42 @@ function FormUsuario({
         )}
         {!inicial && (
           <div style={{ fontSize: 12, color: T.inkSoft, background: T.bg, padding: "8px 10px", borderRadius: 3, marginBottom: 14 }}>
-            Contraseña inicial: <b style={{ fontFamily: FONT_MONO }}>Corpia123</b>. Deberá cambiarla la primera vez que entre.
+            Recibirá un correo con un enlace para elegir su contraseña.
           </div>
         )}
         <BotonPrimario disabled={!valido || enviando}>{enviando ? "Guardando…" : inicial ? "Guardar cambios" : "Crear usuario"}</BotonPrimario>
       </form>
+    </div>
+  );
+}
+
+/** Enlace de invitación para entregar a mano cuando el correo no pudo salir. Se muestra una sola vez. */
+function EnlaceEntrega({ entrega, onCerrar }: { entrega: { nombre: string; enlace: string; horas: number }; onCerrar: () => void }) {
+  const [copiado, setCopiado] = useState(false);
+  const copiar = async () => {
+    try {
+      await navigator.clipboard.writeText(entrega.enlace);
+      setCopiado(true);
+    } catch {
+      /* sin portapapeles: el enlace queda seleccionable en pantalla */
+    }
+  };
+  return (
+    <div style={{ background: T.surface, border: `1px solid ${T.line}`, borderRadius: 6, padding: "12px 14px", margin: "0 0 14px" }}>
+      <div style={{ fontFamily: FONT_SANS, fontSize: 13, color: T.ink, marginBottom: 8 }}>
+        Enlace para <b>{entrega.nombre}</b> (un solo uso, vale {entrega.horas} horas):
+      </div>
+      <input
+        readOnly
+        value={entrega.enlace}
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label="Enlace de invitación"
+        style={{ width: "100%", boxSizing: "border-box", fontFamily: FONT_MONO, fontSize: 12, border: `1px solid ${T.line}`, borderRadius: 3, padding: "7px 9px", color: T.ink }}
+      />
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <GhostButton onClick={() => void copiar()}>{copiado ? "copiado" : "copiar enlace"}</GhostButton>
+        <GhostButton onClick={onCerrar}>cerrar</GhostButton>
+      </div>
     </div>
   );
 }

@@ -14,7 +14,9 @@ import { api, MARGEN_CUMPLIMIENTO, UMBRAL_CUMPLIMIENTO_OK } from "@/api";
 import type { ComparacionCelda, EstadoCumplimiento, IndicadoresCumplimiento, KpiReporte, ResumenBloqueComparacion, SemanaCumplimiento } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { num, pct, pctSigno, tonoDe, tonoDesviacion } from "@/lib/formatoResumen";
-import { etiquetaDiaCorta, fechaLarga, isoHoy, moverSemana, NOM_MES, semanaDe, type Semana } from "@/lib/semana";
+import { etiquetaDiaCorta, fechaLarga, isoHoy, mesDeSemana, moverSemana, NOM_MES, primeraSemanaDelMes, semanaDe, type Semana } from "@/lib/semana";
+import { CortesCaudalIcc, HistorialIcc, useCargaIcc } from "./InformeIcc";
+import { regoSinPlan, sinPlanificarDe } from "@/lib/sinPlanificar";
 
 const MARGEN_PCT = Math.round(MARGEN_CUMPLIMIENTO * 100);
 
@@ -106,34 +108,38 @@ export function RiegoAutomatizado() {
   const { campoId, bloques } = useCampo();
   // Primero el índice de meses (liviano); el detalle se pide solo del mes elegido,
   // así la pantalla no se pone más lenta a medida que crece el historial.
-  const mesesQ = useAsync(() => api.registroMeses(campoId), [campoId]);
-  const [mes, setMes] = useState<string>("");
+  // Sube cuando se carga o se deshace un informe del ICC: todo lo de esta pantalla sale del riego real.
+  const [versionRiego, setVersionRiego] = useState(0);
+  const carga = useCargaIcc(campoId, () => setVersionRiego((v) => v + 1));
+  const mesesQ = useAsync(() => api.registroMeses(campoId), [campoId, versionRiego]);
   const [semana, setSemana] = useState<Semana>(() => semanaDe(isoHoy()));
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const [orden, setOrden] = useState<"campo" | "peor">("campo");
   const comparacionQ = useAsync(
     () => api.comparacionRiego(campoId, semana.dias[0], semana.dias[6]),
-    [campoId, semana.lunes],
+    [campoId, semana.lunes, versionRiego],
   );
-  const tendenciaQ = useAsync(() => api.tendenciaRiego(campoId, 8, semana.lunes), [campoId, semana.lunes]);
+  const tendenciaQ = useAsync(() => api.tendenciaRiego(campoId, 8, semana.lunes), [campoId, semana.lunes, versionRiego]);
 
   const meses = useMemo(() => (mesesQ.data ?? []).map((m) => m.anioMes), [mesesQ.data]);
-  // por defecto: último mes con actividad real (más de 4 bloques regados)
-  const mesActivo = useMemo(() => {
-    if (mes) return mes;
-    const conDatos = [...(mesesQ.data ?? [])].reverse().find((m) => m.bloquesConRiego > 4);
-    return conDatos?.anioMes ?? meses[meses.length - 1] ?? "";
-  }, [mes, meses, mesesQ.data]);
+  // El mes sale de la semana que se está viendo, y elegir un mes lleva a su primera semana: así el
+  // selector y las tablas del mes siempre están de acuerdo con la semana de arriba.
+  const mesActivo = mesDeSemana(semana);
+  const opcionesMes = useMemo(() => [...new Set([...meses, mesActivo])].sort(), [meses, mesActivo]);
+  const irAlMes = (am: string) => {
+    const primera = primeraSemanaDelMes(am);
+    setSemana(primera.lunes > semanaDe(isoHoy()).lunes ? semanaDe(isoHoy()) : primera);
+  };
 
   const registroQ = useAsync(() => {
     if (!mesActivo) return Promise.resolve([]);
     const [y, mn] = mesActivo.split("-").map(Number);
     const fin = `${mesActivo}-${String(new Date(y, mn, 0).getDate()).padStart(2, "0")}`;
     return api.registroDiario(campoId, `${mesActivo}-01`, fin);
-  }, [campoId, mesActivo]);
+  }, [campoId, mesActivo, versionRiego]);
   const mensualQ = useAsync(
     () => (mesActivo ? api.registroMensual(campoId, Number(mesActivo.slice(0, 4))) : Promise.resolve([])),
-    [campoId, mesActivo.slice(0, 4)],
+    [campoId, mesActivo.slice(0, 4), versionRiego],
   );
 
   const { dias, celda } = useMemo(() => {
@@ -191,31 +197,11 @@ export function RiegoAutomatizado() {
   return (
     <Shell
       titulo="Riego automatizado"
-      right={
-        meses.length > 0 && (
-          <select
-            value={mesActivo}
-            onChange={(e) => setMes(e.target.value)}
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: 11,
-              color: T.ink,
-              background: T.surface,
-              border: `1px solid ${T.line}`,
-              borderRadius: 4,
-              padding: "6px 9px",
-            }}
-          >
-            {meses.map((am) => (
-              <option key={am} value={am}>
-                {etiquetaMes(am)}
-              </option>
-            ))}
-          </select>
-        )
-      }
     >
       <Stack gap={16}>
+        {/* ---------------------------------------------- informes del ICC (arriba: es lo primero que se hace) */}
+        <HistorialIcc campoId={campoId} carga={carga} />
+
         {/* ---------------------------------------------- precisión de la semana */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -223,13 +209,27 @@ export function RiegoAutomatizado() {
             <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted }}>plan vs. real · margen ±{MARGEN_PCT}%</span>
             {comp?.simulado && <MarcaSimulado />}
           </div>
-          <NavSemana
-            numero={semana.numero}
-            desde={sinAnio(semana.dias[0])}
-            hasta={sinAnio(semana.dias[6])}
-            onMover={(d) => setSemana(moverSemana(semana, d))}
-            sinSiguiente={semana.lunes >= lunesActual}
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <select
+              value={mesActivo}
+              onChange={(e) => irAlMes(e.target.value)}
+              aria-label="Ir a un mes"
+              style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.ink, background: T.surface, border: `1px solid ${T.line}`, borderRadius: 4, padding: "6px 9px" }}
+            >
+              {opcionesMes.map((am) => (
+                <option key={am} value={am}>
+                  {etiquetaMes(am)}
+                </option>
+              ))}
+            </select>
+            <NavSemana
+              numero={semana.numero}
+              desde={sinAnio(semana.dias[0])}
+              hasta={sinAnio(semana.dias[6])}
+              onMover={(d) => setSemana(moverSemana(semana, d))}
+              sinSiguiente={semana.lunes >= lunesActual}
+            />
+          </div>
         </div>
 
         {!ind ? (
@@ -341,6 +341,8 @@ export function RiegoAutomatizado() {
               </div>
               <Leyenda />
             </Section>
+
+            <CortesCaudalIcc campoId={campoId} semana={semana} carga={carga} />
           </div>
         )}
 
@@ -486,23 +488,57 @@ function textoCelda(c: ComparacionCelda): string {
 }
 
 function FilaBloque({ codigo, res, hoy }: { codigo: string; res: ResumenBloqueComparacion | undefined; hoy: string }) {
+  const dias = res?.dias ?? Array.from({ length: 7 }, () => null);
+  // El total de la fila es lo de los días con plan; lo regado sin plan va en su propia fila, debajo.
+  const { hay: sinPlanificar, regadoConPlan, regadoSinPlan } = sinPlanificarDe(res);
   return (
-    <tr>
-      <td style={{ ...td, textAlign: "left", position: "sticky", left: 0, background: T.surface, paddingLeft: 14 }}>
-        <CodigoBloque codigo={codigo} size={11.5} />
-      </td>
-      {(res?.dias ?? Array.from({ length: 7 }, () => null)).map((c, i) => (
-        <td key={i} style={{ ...td, padding: "3px 3px", textAlign: "center", background: c?.fecha === hoy ? "rgba(34,57,122,0.035)" : undefined }}>
-          {c ? <CeldaDia c={c} /> : <span style={{ color: T.lineSoft }}>·</span>}
+    <>
+      <tr>
+        <td style={{ ...td, textAlign: "left", position: "sticky", left: 0, background: T.surface, paddingLeft: 14 }}>
+          <CodigoBloque codigo={codigo} size={11.5} />
         </td>
-      ))}
-      <td style={td}>{res && res.planificadoTotal ? num(res.planificadoTotal, 1) : "·"}</td>
-      <td style={{ ...td, color: T.ink, fontWeight: 600 }}>{res && res.regadoTotal ? num(res.regadoTotal, 1) : "·"}</td>
-      <td style={{ ...td, textAlign: "left", paddingLeft: 14 }}>
-        {res && res.desviacionPct != null ? <BarraDesviacion pct={res.desviacionPct} margenPct={MARGEN_PCT} ancho={104} /> : <span style={{ color: T.faint }}>—</span>}
-      </td>
-      <td style={{ ...td, textAlign: "left", paddingRight: 14 }}>{res && res.estado !== "sin_plan" ? <EstadoChip estado={res.estado} /> : <span style={{ color: T.faint }}>—</span>}</td>
-    </tr>
+        {dias.map((c, i) => (
+          <td key={i} style={{ ...td, padding: "3px 3px", textAlign: "center", background: c?.fecha === hoy ? "rgba(34,57,122,0.035)" : undefined }}>
+            {c && !regoSinPlan(c) ? <CeldaDia c={c} /> : <span style={{ color: T.lineSoft }}>·</span>}
+          </td>
+        ))}
+        <td style={td}>{res && res.planificadoTotal ? num(res.planificadoTotal, 1) : "·"}</td>
+        <td style={{ ...td, color: T.ink, fontWeight: 600 }}>{regadoConPlan ? num(regadoConPlan, 1) : "·"}</td>
+        <td style={{ ...td, textAlign: "left", paddingLeft: 14 }}>
+          {res && res.desviacionPct != null ? <BarraDesviacion pct={res.desviacionPct} margenPct={MARGEN_PCT} ancho={104} /> : <span style={{ color: T.faint }}>—</span>}
+        </td>
+        <td style={{ ...td, textAlign: "left", paddingRight: 14 }}>{res && res.estado !== "sin_plan" ? <EstadoChip estado={res.estado} /> : <span style={{ color: T.faint }}>—</span>}</td>
+      </tr>
+      {sinPlanificar && res && (
+        <tr data-fila="sin-planificar">
+          <td
+            style={{
+              ...td,
+              textAlign: "left",
+              position: "sticky",
+              left: 0,
+              background: T.surface,
+              paddingLeft: 28,
+              paddingTop: 1,
+              fontSize: 10.5,
+              fontStyle: "italic",
+              color: T.water,
+            }}
+          >
+            sin planificar
+          </td>
+          {dias.map((c, i) => (
+            <td key={i} style={{ ...td, padding: "1px 3px 5px", textAlign: "center", background: c?.fecha === hoy ? "rgba(34,57,122,0.035)" : undefined }}>
+              {regoSinPlan(c) ? <CeldaDia c={c} /> : <span style={{ color: T.lineSoft }}>·</span>}
+            </td>
+          ))}
+          <td style={td}>·</td>
+          <td style={{ ...td, color: T.water, fontWeight: 600 }}>{num(regadoSinPlan, 1)}</td>
+          <td style={td} />
+          <td style={td} />
+        </tr>
+      )}
+    </>
   );
 }
 

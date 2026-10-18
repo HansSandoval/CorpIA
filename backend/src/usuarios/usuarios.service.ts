@@ -4,7 +4,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditoriaService } from "../auditoria/auditoria.service";
 import { CorreoService } from "../correo/correo.service";
 import { AuthService, type UsuarioAutenticado } from "../auth/auth.service";
-import { PASSWORD_INICIAL, type RolUsuario, type UsuarioAdmin } from "../contracts";
+import { randomBytes } from "node:crypto";
+import { type RolUsuario, type UsuarioAdmin, type UsuarioConInvitacion } from "../contracts";
 import type { UsuarioCrearDto, UsuarioEditarDto } from "./usuarios.dto";
 
 const incluir = { campos: { select: { campo: { select: { codigo: true } } } } } as const;
@@ -74,7 +75,7 @@ export class UsuariosService {
     }
   }
 
-  async crear(dto: UsuarioCrearDto, ctx: CtxAdmin): Promise<UsuarioAdmin> {
+  async crear(dto: UsuarioCrearDto, ctx: CtxAdmin): Promise<UsuarioConInvitacion> {
     const email = dto.email.trim().toLowerCase();
     const campos = dto.rol === "admin_campo" ? dto.camposAsignados ?? [] : [];
     this.validarCampos(dto.rol, campos);
@@ -86,7 +87,8 @@ export class UsuariosService {
           nombre: dto.nombre.trim(),
           email,
           rol: dto.rol,
-          passwordHash: await this.auth.hashPassword(PASSWORD_INICIAL),
+          // Nadie conoce esta clave: la persona elige la suya con el enlace de invitación.
+          passwordHash: await this.auth.hashPassword(claveDescartable()),
           debeCambiarPassword: true,
           creadoPorId: ctx.actor.id,
           campos: { create: campoIds.map((campoId) => ({ campoId })) },
@@ -103,8 +105,18 @@ export class UsuariosService {
       ip: ctx.ip,
       detalle: { usuario: email, rol: dto.rol, campos },
     });
-    await this.correo.bienvenida(email, creado.nombre, PASSWORD_INICIAL);
-    return aAdmin(creado);
+    return { ...aAdmin(creado), ...(await this.invitar(creado.id, email, creado.nombre, ctx)) };
+  }
+
+  /** Emite el enlace y lo manda por correo; si el correo no sale, devuelve el enlace para entregarlo a mano. */
+  private async invitar(id: string, email: string, nombre: string, ctx: CtxAdmin) {
+    const { token, horas } = await this.auth.emitirInvitacion(id, ctx.ip);
+    const correoEnviado = await this.correo.invitacion(email, nombre, token, horas);
+    return {
+      correoEnviado,
+      horasEnlace: horas,
+      ...(correoEnviado ? {} : { enlaceInvitacion: this.correo.urlInvitacion(token) }),
+    };
   }
 
   private async obtener(id: string): Promise<Fila> {
@@ -169,13 +181,13 @@ export class UsuariosService {
     return aAdmin(u);
   }
 
-  /** Vuelve la clave a la inicial, obliga a cambiarla, desbloquea y cierra sus sesiones. */
-  async restablecerPassword(id: string, ctx: CtxAdmin): Promise<UsuarioAdmin> {
+  /** Invalida su clave actual, desbloquea, cierra sus sesiones y le manda un enlace para elegir una nueva. */
+  async restablecerPassword(id: string, ctx: CtxAdmin): Promise<UsuarioConInvitacion> {
     await this.obtener(id);
     const u = await this.prisma.usuario.update({
       where: { id },
       data: {
-        passwordHash: await this.auth.hashPassword(PASSWORD_INICIAL),
+        passwordHash: await this.auth.hashPassword(claveDescartable()),
         debeCambiarPassword: true,
         intentosFallidos: 0,
         bloqueadoHasta: null,
@@ -189,12 +201,22 @@ export class UsuariosService {
       ip: ctx.ip,
       detalle: { usuario: u.email },
     });
-    await this.correo.bienvenida(u.email, u.nombre, PASSWORD_INICIAL);
-    return aAdmin(u);
+    return { ...aAdmin(u), ...(await this.invitar(u.id, u.email, u.nombre, ctx)) };
+  }
+
+  /** Correo de prueba al propio admin: comprueba que el SMTP está bien configurado. */
+  async probarCorreo(actor: { email: string }): Promise<{ enviado: boolean; smtpConfigurado: boolean }> {
+    const enviado = await this.correo.prueba(actor.email);
+    return { enviado, smtpConfigurado: this.correo.smtpConfigurado };
   }
 
   /** Baja lógica: el historial (registros, auditoría) queda intacto. */
   desactivar(id: string, ctx: CtxAdmin): Promise<UsuarioAdmin> {
     return this.editar(id, { activo: false }, ctx);
   }
+}
+
+/** Clave aleatoria que nadie conoce (ni se muestra ni se envía): deja la cuenta sin acceso hasta que se use el enlace. */
+function claveDescartable(): string {
+  return randomBytes(24).toString("base64url");
 }

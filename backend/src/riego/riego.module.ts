@@ -10,6 +10,6 @@ import { PlanificacionModule } from "../planificacion/planificacion.module";
   controllers: [RiegoController],
   // RiegoStore no necesita importar PrismaModule: es @Global (ver prisma.module.ts).
   providers: [RiegoService, RiegoStore, SimuladorRiegoService],
-  exports: [RiegoService], // el resumen ejecutivo arma su sección de riego con la misma comparación
+  exports: [RiegoService, SimuladorRiegoService], // el módulo del ICC lo avisa al cargar o deshacer un informe // el resumen ejecutivo arma su sección de riego con la misma comparación
 })
 export class RiegoModule {}

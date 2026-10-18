@@ -7,6 +7,7 @@ import type {
   EntradaAuditoria,
   LoginResultado,
   UsuarioAdmin,
+  UsuarioConInvitacion,
   UsuarioCrearInput,
   UsuarioEditarInput,
   UsuarioPublico,
@@ -26,9 +27,11 @@ export const authApi = {
 export const usuariosApi = {
   listar: () => http<UsuarioAdmin[]>("/usuarios"),
   campos: () => http<{ id: string; nombre: string }[]>("/usuarios/campos"),
-  crear: (input: UsuarioCrearInput) => send<UsuarioAdmin>("POST", "/usuarios", input),
+  crear: (input: UsuarioCrearInput) => send<UsuarioConInvitacion>("POST", "/usuarios", input),
   editar: (id: string, input: UsuarioEditarInput) => send<UsuarioAdmin>("PATCH", `/usuarios/${id}`, input),
-  restablecerPassword: (id: string) => send<UsuarioAdmin>("POST", `/usuarios/${id}/restablecer-password`),
+  restablecerPassword: (id: string) => send<UsuarioConInvitacion>("POST", `/usuarios/${id}/restablecer-password`),
+  /** Manda un correo de prueba al propio admin: comprueba que el envío de correos funciona. */
+  probarCorreo: () => send<{ enviado: boolean; smtpConfigurado: boolean }>("POST", "/usuarios/probar-correo"),
   desactivar: (id: string) => send<UsuarioAdmin>("DELETE", `/usuarios/${id}`),
   auditoria: (limite = 100) => http<EntradaAuditoria[]>("/usuarios/auditoria", { limite }),
 };
@@ -40,7 +43,7 @@ export function problemasPassword(password: string, email?: string): string[] {
   if (!/[a-z]/.test(password)) p.push("una minúscula");
   if (!/[A-Z]/.test(password)) p.push("una mayúscula");
   if (!/[0-9]/.test(password)) p.push("un número");
-  if (password.toLowerCase() === "corpia123") p.push("distinta de la contraseña inicial");
+  if (password.toLowerCase() === "corpia123") p.push("una contraseña poco conocida");
   const local = email?.split("@")[0]?.toLowerCase();
   if (local && local.length >= 4 && password.toLowerCase().includes(local)) p.push("sin tu correo");
   return p;

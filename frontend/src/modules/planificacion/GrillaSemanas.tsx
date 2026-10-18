@@ -115,7 +115,7 @@ export function GrillaSemanas({
   largo: UseRiegoLargoResult;
   popovers: UseEdicionContextualResult;
 }) {
-  const { planes, cargando, setHora, setClima, setHorasDisponibles, setAnotacion } = plan;
+  const { planes, cargando, errorCarga, recargar, setHora, setClima, setHorasDisponibles, setAnotacion } = plan;
   const [capacidadAbierto, setCapacidadAbierto] = useState(false);
   const esMovil = useEsMovil();
   const m = esMovil ? MEDIDAS_MOVIL : MEDIDAS;
@@ -379,7 +379,7 @@ export function GrillaSemanas({
   const anchoTabla = m.colBloque + semanas.length * (7 * m.colDia + m.colRep);
 
   return (
-    <Shell titulo="Planificación" ancho="completo">
+    <Shell titulo="Planificación" ancho="completo" entrada={false}>
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {/* --- barra --- */}
         <div style={barra}>
@@ -498,7 +498,12 @@ export function GrillaSemanas({
           </BtnAccion>
         </div>
 
-        {cargando ? (
+        {errorCarga ? (
+          <div role="alert" style={{ padding: 40, color: T.muted, fontFamily: FONT_SANS, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            {errorCarga}
+            <BtnAccion onClick={recargar}>Reintentar</BtnAccion>
+          </div>
+        ) : cargando ? (
           <div style={{ padding: 40, color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
         ) : (
           <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>

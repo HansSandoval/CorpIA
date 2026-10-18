@@ -67,6 +67,9 @@ model Campo {
   ayudaContextual     AyudaContextual[]
   riegoLargoOverrides RiegoLargoOverride[]
   programasDiarios    ProgramaDiario[]
+  cargasIcc           IccCarga[]
+  eventosIcc          IccEvento[]
+  ciclosIcc           IccCiclo[]
 
   @@map("campos")
 }
@@ -100,6 +103,7 @@ model Usuario {
   registros          RegistroRiego[]
   tokensRecuperacion TokenRecuperacion[]
   auditoria          Auditoria[]
+  cargasIcc          IccCarga[]
 
   @@index([rol, activo])
   @@map("usuarios")
@@ -248,9 +252,12 @@ model Bloque {
   planBloqueDia         PlanBloqueDia[]
   riegoLargoOverride    RiegoLargoOverride?
   programaDiarioBloques ProgramaDiarioBloque[]
+  ciclosIcc             IccCiclo[]
+  riegoIccDias          IccRiegoDia[]
 
   @@unique([campoId, codigo])
   @@index([campoId])
+  @@index([plantillaRiegoId])
   @@map("bloques")
 }
 
@@ -320,6 +327,7 @@ model ProgramaDiarioBloque {
   bloque Bloque              @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
 
   @@unique([turnoId, bloqueId])
+  @@index([bloqueId])
   @@map("programa_diario_bloque")
 }
 
@@ -337,6 +345,7 @@ model RegistroRiego {
   usuario Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
 
   @@unique([bloqueId, fecha])
+  @@index([usuarioId])
   @@map("registro_riego")
 }
 
@@ -499,3 +508,131 @@ model CaudalimetroMensual {
 // nunca se pobló y el módulo pasó a ser semanal (PlanSemana + PlanBloqueDia).
 // Si vuelve la necesidad de un objetivo mensual con trazabilidad de ETo, se
 // re-crea como `plan_objetivo_mes(campo_id, mes, anio, fuente_eto, ...)`.
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Informe de riego del ICC (carga manual del .xls; más adelante, su API).
+// Ver `src/informe-icc/`. Las horas del informe son hora de reloj del fundo:
+// se guardan como TIMESTAMP sin zona, tal como vienen.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Un informe subido. Guarda el archivo original: es la trazabilidad, y lo que
+/// permite deshacer una carga o volver a interpretar todo si cambian las reglas.
+model IccCarga {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId          String    @map("campo_id") @db.Uuid
+  nombreArchivo    String    @map("nombre_archivo") @db.VarChar(255)
+  sha256           String    @db.Char(64)
+  tamanoBytes      Int       @map("tamano_bytes")
+  archivo          Bytes
+  filas            Int
+  eventosNuevos    Int       @map("eventos_nuevos")
+  eventosRepetidos Int       @map("eventos_repetidos")
+  primerEvento     DateTime? @map("primer_evento") @db.Timestamp(0)
+  ultimoEvento     DateTime? @map("ultimo_evento") @db.Timestamp(0)
+  usuarioId        String?   @map("usuario_id") @db.Uuid
+  creadoEn         DateTime  @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campo   Campo       @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  usuario Usuario?    @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  eventos IccEvento[]
+
+  @@unique([campoId, sha256])
+  @@index([campoId, creadoEn])
+  @@index([usuarioId])
+  @@map("icc_carga")
+}
+
+/// Fila cruda del informe: la fuente de verdad. Los ciclos y el riego diario
+/// se recalculan SIEMPRE desde acá (un riego que empieza en un informe y
+/// cierra en el siguiente se arma solo). `hash` = sha256(ts|texto): volver a
+/// subir el mismo período no duplica nada.
+model IccEvento {
+  id      BigInt    @id @default(autoincrement())
+  campoId String    @map("campo_id") @db.Uuid
+  /// La primera carga que lo trajo.
+  cargaId String    @map("carga_id") @db.Uuid
+  ts      DateTime? @db.Timestamp(0)
+  texto   String
+  falla   String    @default("") @db.VarChar(60)
+  fila    Int
+  hash    String    @db.Char(64)
+
+  campo Campo    @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  carga IccCarga @relation(fields: [cargaId], references: [id], onDelete: Cascade)
+
+  @@unique([campoId, hash])
+  @@index([campoId, ts])
+  @@index([cargaId])
+  @@map("icc_evento")
+}
+
+/// Un riego (inicio -> finalizo) de cualquier programa: bloques, ornamentales,
+/// impulsión y heladas. DERIVADO de `icc_evento`: se reescribe en cada carga.
+model IccCiclo {
+  id                BigInt    @id @default(autoincrement())
+  campoId           String    @map("campo_id") @db.Uuid
+  /// bloque | ornamental | impulsion | helada
+  tipo              String    @db.VarChar(20)
+  programa          String    @db.VarChar(160)
+  bloqueId          String?   @map("bloque_id") @db.Uuid
+  /// Día de la planificación al que se carga (lo que parte desde las 17:00 es del día siguiente).
+  jornada           DateTime? @db.Date
+  inicio            DateTime? @db.Timestamp(0)
+  fin               DateTime? @db.Timestamp(0)
+  filaInicio        Int?      @map("fila_inicio")
+  filaFin           Int?      @map("fila_fin")
+  restanteInicioSeg Int?      @map("restante_inicio_seg")
+  restanteFinSeg    Int?      @map("restante_fin_seg")
+  /// cerrado | sin_cierre | sin_inicio
+  cierre            String    @db.VarChar(12)
+  reanuncios        Int       @default(0)
+  caudalM3h         Decimal?  @map("caudal_m3h") @db.Decimal(8, 2)
+  flujoEsperadoM3h  Decimal?  @map("flujo_esperado_m3h") @db.Decimal(8, 2)
+  /// Diferencia de `Agua Restante` entre inicio y finalizo.
+  horasContador     Decimal?  @map("horas_contador") @db.Decimal(7, 3)
+  /// Tiempo de reloj entre inicio y finalizo.
+  horasReloj        Decimal?  @map("horas_reloj") @db.Decimal(7, 3)
+  observaciones     String?
+
+  campo  Campo   @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  bloque Bloque? @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@index([campoId, jornada])
+  @@index([bloqueId, jornada])
+  @@map("icc_ciclo")
+}
+
+/// Detalle del riego de un bloque en un día según el ICC. DERIVADO: se
+/// reescribe en cada carga. Las horas que usa el resto de la app (cumplimiento,
+/// resumen, riego largo) siguen en `registro_riego` con fuente `icc_pro`.
+model IccRiegoDia {
+  bloqueId            String      @map("bloque_id") @db.Uuid
+  fecha               DateTime    @db.Date
+  nCiclos             Int         @map("n_ciclos")
+  horasContador       Decimal?    @map("horas_contador") @db.Decimal(6, 2)
+  horasReloj          Decimal?    @map("horas_reloj") @db.Decimal(6, 2)
+  /// Lo que el equipo tenía cargado al partir (`Agua Restante` inicial).
+  horasProgramadasIcc Decimal?    @map("horas_programadas_icc") @db.Decimal(6, 2)
+  /// `Agua Restante` del último cierre del día: lo que quedó sin regar.
+  pendienteSeg        Int?        @map("pendiente_seg")
+  /// Ciclos que cerraron con agua todavía en el contador.
+  cortes              Int         @default(0)
+  sinCierre           Boolean     @default(false) @map("sin_cierre")
+  caudalM3h           Decimal?    @map("caudal_m3h") @db.Decimal(8, 2)
+  flujoEsperadoM3h    Decimal?    @map("flujo_esperado_m3h") @db.Decimal(8, 2)
+  desvCaudalPct       Decimal?    @map("desv_caudal_pct") @db.Decimal(7, 1)
+  inicio              DateTime?   @db.Timestamp(0)
+  fin                 DateTime?   @db.Timestamp(0)
+  observaciones       String?
+  /// Lo que había en `registro_riego` antes de que el ICC lo reemplazara
+  /// (se restituye si se deshace la carga).
+  horasPrevias        Decimal?    @map("horas_previas") @db.Decimal(5, 2)
+  fuentePrevia        FuenteDato? @map("fuente_previa")
+  largoPrevio         Boolean?    @map("largo_previo")
+
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@id([bloqueId, fecha])
+  @@index([fecha])
+  @@map("icc_riego_dia")
+}

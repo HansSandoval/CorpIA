@@ -1,0 +1,211 @@
+# CorpIA — producción.
+#
+#   cp .env.example .env        # y completar los valores marcados
+#   docker compose up -d --build
+#
+# Servicios:
+#   db       Postgres 17 (datos en un volumen; sin puertos publicados)
+#   migrar   aplica migraciones y siembra los datos de referencia, y termina
+#   api      la API (usuario de base sin permisos de estructura)
+#   web      nginx: frontend + proxy a la API (puerto 8080)
+#   respaldo copia diaria verificada de la base (volumen `respaldos`)
+#   caddy    HTTPS automático (solo con --profile https)
+#
+# Guía completa: docs/DESPLIEGUE.md
+
+name: corpia
+
+x-registro: &registro
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-riego}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Define APP_DB_PASSWORD en .env}
+      TZ: America/Santiago
+    # Ajustes para un servidor de 2 GB compartido con la API; súbelos si el servidor es más grande.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-384MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=96MB
+      - -c
+      - max_connections=60
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - wal_compression=on
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_lock_waits=on
+      - -c
+      - timezone=America/Santiago
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./ops/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-riego}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    shm_size: 256mb
+    mem_limit: ${DB_MEM_LIMIT:-1g}
+    stop_grace_period: 30s
+    networks: [interna]
+    logging: *registro
+
+  migrar:
+    build:
+      context: ./backend
+      target: migrar
+    restart: "no"
+    environment:
+      # Dueño de la base: solo este servicio puede cambiar la estructura.
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-riego}
+      APP_URL: ${APP_URL:?Define APP_URL en .env}
+      ADMIN_INICIAL_EMAIL: ${ADMIN_INICIAL_EMAIL:-}
+      ADMIN_INICIAL_NOMBRE: ${ADMIN_INICIAL_NOMBRE:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [interna]
+    logging: *registro
+
+  api:
+    build:
+      context: ./backend
+      target: runtime
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Usuario de la API: lee y escribe datos, no toca la estructura (ver ops/postgres/init).
+      # connection_limit: conexiones del pool; pool_timeout: segundos de espera por una libre.
+      DATABASE_URL: postgresql://corpia_app:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-riego}?connection_limit=${DB_POOL:-20}&pool_timeout=20
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env (≥32 caracteres)}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      APP_URL: ${APP_URL}
+      CORS_ORIGIN: ${APP_URL}
+      # 1 = solo nginx delante; 2 = Caddy + nginx (perfil https).
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Intentos de login por IP y minuto. Una oficina entera comparte una IP: 10 (el valor por defecto de
+      # la API) frena a quien entra junto con otros a primera hora. El bloqueo por cuenta sigue activo.
+      LOGIN_LIMITE_POR_MINUTO: ${LOGIN_LIMITE_POR_MINUTO:-30}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      RIEGO_SIMULADO: "false"
+      TZ: America/Santiago
+    depends_on:
+      db:
+        condition: service_healthy
+      migrar:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${API_MEM_LIMIT:-640m}
+    stop_grace_period: 40s   # deja terminar una carga del ICC en curso
+    networks: [interna]
+    logging: *registro
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_USE_MOCK: "false"
+        VITE_API_URL: /api
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      # Con HTTPS por Caddy, poner WEB_BIND=127.0.0.1 para que solo Caddy llegue a nginx.
+      - "${WEB_BIND:-0.0.0.0}:${PUERTO_WEB:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    networks: [interna]
+    logging: *registro
+
+  respaldo:
+    build: ./ops/respaldo
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-riego}
+      HORA_RESPALDO: ${HORA_RESPALDO:-02:30}
+      RETENCION_DIAS: ${RETENCION_DIAS:-30}
+      TZ: America/Santiago
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - respaldos:/respaldos
+    mem_limit: 128m
+    networks: [interna]
+    logging: *registro
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # Sin DOMINIO no arranca (no se puede pedir un certificado). Se valida aquí y no en ${...:?}, porque
+    # Compose evalúa esa forma aunque el perfil https esté apagado y rompería todo "docker compose up".
+    command: ["sh", "-c", "[ -n \"$$DOMINIO\" ] || { echo 'Define DOMINIO en .env para usar el perfil https' >&2; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+    environment:
+      DOMINIO: ${DOMINIO:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    networks: [interna]
+    logging: *registro
+
+networks:
+  interna:
+
+volumes:
+  db_data:
+  respaldos:
+  caddy_data:
+  caddy_config:

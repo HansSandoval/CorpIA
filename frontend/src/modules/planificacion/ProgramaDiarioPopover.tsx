@@ -22,8 +22,6 @@ import { GhostButton } from "@/design/primitives";
 import type { Bloque } from "@/api";
 import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, VENTANA_FIN, VENTANA_INICIO } from "@/api";
 import { fechaCompleta, sumarDias } from "@/lib/semana";
-import { exportarProgramaDiarioXlsx } from "@/lib/exportarProgramaDiario";
-import { exportarProgramaDiarioPdf } from "@/lib/exportarProgramaDiarioPdf";
 import { logoUrl } from "@/lib/logo";
 import type { Grupo } from "./planUtils";
 import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
@@ -159,24 +157,29 @@ export function ProgramaDiarioPopover({
                   {[
                     {
                       label: "Excel (.xlsx)",
+                      // Las librerías de Excel y PDF son pesadas: se bajan recién al exportar.
                       onClick: () =>
-                        void exportarProgramaDiarioXlsx(
-                          fecha,
-                          pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
-                          bloques,
-                          campoNombre,
-                          pd.nota,
+                        void import("@/lib/exportarProgramaDiario").then((m) =>
+                          m.exportarProgramaDiarioXlsx(
+                            fecha,
+                            pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
+                            bloques,
+                            campoNombre,
+                            pd.nota,
+                          ),
                         ),
                     },
                     {
                       label: "PDF",
                       onClick: () =>
-                        void exportarProgramaDiarioPdf(
-                          fecha,
-                          pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
-                          bloques,
-                          campoNombre,
-                          pd.nota,
+                        void import("@/lib/exportarProgramaDiarioPdf").then((m) =>
+                          m.exportarProgramaDiarioPdf(
+                            fecha,
+                            pd.turnos.map((t) => ({ horaInicio: t.horaInicio, bloques: t.bloques })),
+                            bloques,
+                            campoNombre,
+                            pd.nota,
+                          ),
                         ),
                     },
                   ].map((op) => (
@@ -323,7 +326,12 @@ export function ProgramaDiarioPopover({
 
         <div style={{ flex: "1 1 auto", minHeight: 0, overflow: "hidden", position: "relative" }}>
         <div style={{ position: "absolute", inset: 0, padding: "0 16px 16px", overflow: "auto" }}>
-          {pd.cargando ? (
+          {pd.errorCarga ? (
+            <div role="alert" style={{ padding: 30, textAlign: "center", color: T.muted, fontFamily: FONT_SANS }}>
+              {pd.errorCarga}{" "}
+              <GhostButton onClick={pd.recargar}>Reintentar</GhostButton>
+            </div>
+          ) : pd.cargando ? (
             <div style={{ padding: 30, textAlign: "center", color: T.muted, fontFamily: FONT_SANS }}>Cargando…</div>
           ) : (
             <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>

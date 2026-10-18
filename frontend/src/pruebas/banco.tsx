@@ -36,6 +36,8 @@ const sesion: AuthCtxValue = {
     debeCambiarPassword: false,
   },
   cargando: false,
+  servicioCaido: false,
+  reintentarSesion: () => {},
   entrar: async () => {},
   salir: async () => {},
   cambiarPassword: async () => {},
@@ -60,9 +62,10 @@ if (USE_MOCK) {
     listar: async () => USUARIOS,
     campos: async () => [{ id: "la-redonda", nombre: "La Redonda" }],
     auditoria: async () => AUDITORIA,
-    crear: async () => USUARIOS[1],
+    crear: async (i: { email: string }) => ({ ...USUARIOS[1], email: i.email, correoEnviado: false, horasEnlace: 72, enlaceInvitacion: "https://riego.ejemplo.cl/?restablecer=Zm9vYmFyLXRva2VuLWRlLXBydWViYQ" }),
     editar: async () => USUARIOS[1],
-    restablecerPassword: async () => USUARIOS[1],
+    restablecerPassword: async () => ({ ...USUARIOS[1], correoEnviado: true, horasEnlace: 72 }),
+    probarCorreo: async () => ({ enviado: true, smtpConfigurado: true }),
     desactivar: async () => USUARIOS[3],
   });
 }

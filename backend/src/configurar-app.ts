@@ -5,6 +5,7 @@ import type { NextFunction, Request, Response } from "express";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
+import { EntradaSeguraPipe } from "./seguridad/entrada-segura.pipe";
 
 /** Header que el frontend manda en toda escritura. Un formulario o `<img>` de otro sitio no puede ponerlo (CSRF). */
 export const HEADER_CSRF = "x-corpia";
@@ -34,6 +35,7 @@ export function configurarApp(app: INestApplication): INestApplication {
   app.setGlobalPrefix("");
   app.useGlobalFilters(new AllExceptionsFilter());
   app.useGlobalPipes(
+    new EntradaSeguraPipe(), // antes de validar: NUL / Unicode roto / anidamiento extremo → 400 (antes 500)
     new ValidationPipe({
       transform: true,
       whitelist: true,

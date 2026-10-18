@@ -1,0 +1,11 @@
+# Archivos que se ejecutan o interpretan DENTRO de contenedores Linux: siempre con saltos de línea LF,
+# aunque se editen en Windows (con CRLF fallan: "bad interpreter" / directivas que no se reconocen).
+*.sh text eol=lf
+*.inc text eol=lf
+Dockerfile text eol=lf
+**/Dockerfile text eol=lf
+nginx.conf text eol=lf
+Caddyfile text eol=lf
+docker-compose*.yml text eol=lf
+.dockerignore text eol=lf
+.env.example text eol=lf

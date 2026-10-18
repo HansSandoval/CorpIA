@@ -43,6 +43,16 @@ export interface UsuarioAdmin extends UsuarioPublico {
   creadoEn: string;
 }
 
+/**
+ * Respuesta al crear una cuenta o restablecer su clave: la persona recibe por correo un enlace de
+ * un solo uso para elegir SU contraseña. Si el correo no salió, el enlace viene acá (una vez).
+ */
+export interface UsuarioConInvitacion extends UsuarioAdmin {
+  correoEnviado: boolean;
+  enlaceInvitacion?: string;
+  horasEnlace: number;
+}
+
 export interface UsuarioCrearInput {
   nombre: string;
   email: string;
@@ -557,4 +567,69 @@ export interface ProgramaDiarioAutoRequest {
 export interface ProgramaDiarioAutoResultado {
   turnos: { orden: number; bloques: string[] }[];
   avisos: string[];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Informe de riego del ICC (carga del .xls). Copia de `backend/src/contracts`.
+// Las horas de reloj del informe viajan como texto `YYYY-MM-DDTHH:MM:SS`, sin
+// zona: son la hora del fundo tal como la escribió el ICC.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** El ICC corta la exportación en esta cantidad de filas: un archivo que la alcanza puede venir incompleto. */
+export const TOPE_FILAS_ICC = 10_000;
+
+/** Un informe ya cargado. */
+export interface CargaIcc {
+  id: string;
+  nombreArchivo: string;
+  cargadoEn: string; // ISO
+  cargadoPor: string | null; // nombre del usuario
+  filas: number;
+  eventosNuevos: number;
+  eventosRepetidos: number;
+  desde: string | null; // primer evento del archivo
+  hasta: string | null; // último evento del archivo
+  topeAlcanzado: boolean;
+}
+
+/** Lo que devuelve la subida: el informe más lo que significó para el riego. */
+export interface ResultadoCargaIcc extends CargaIcc {
+  /** El mismo archivo ya estaba cargado: no se guardó nada nuevo. */
+  yaCargado: boolean;
+  diasConRiego: number;
+  bloquesConRiego: number;
+  horasRegadas: number;
+  /** Eventos que no se pudieron interpretar o cuyo programa no se reconoce. */
+  noClasificados: number;
+  /** Eventos de "en espera por falla de comunicación" o con la columna Falla marcada. */
+  fallas: number;
+  /** Riegos de bloque a los que les falta el inicio o el finalizo. */
+  riegosSinCierre: number;
+}
+
+/** Riego de un bloque en un día según el ICC, con el detalle que no cabe en el registro. */
+export interface RiegoIccDia {
+  bloqueId: string; // código
+  fecha: string;
+  nCiclos: number;
+  /** Las horas que cuentan para el cumplimiento (hoy: las de reloj). */
+  horasRegadas: number | null;
+  horasReloj: number | null;
+  horasContador: number | null;
+  /** Lo que el equipo tenía cargado al partir. */
+  horasProgramadasIcc: number | null;
+  /** Minutos que quedaron en el contador al último cierre del día. */
+  pendienteMin: number | null;
+  cortes: number;
+  sinCierre: boolean;
+  caudalM3h: number | null;
+  /** Flujo esperado según el ICC (viene en 0 en muchos programas). */
+  flujoEsperadoM3h: number | null;
+  desvCaudalPct: number | null;
+  /** Caudal del bloque en CorpIA (L/s × 3,6). */
+  caudalBloqueM3h: number | null;
+  desvCaudalBloquePct: number | null;
+  inicio: string | null;
+  fin: string | null;
+  observaciones: string | null;
 }

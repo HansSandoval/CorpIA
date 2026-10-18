@@ -1,4 +1,4 @@
-import { Global, Injectable, Logger, Module } from "@nestjs/common";
+import { Global, Injectable, Logger, Module, type OnModuleInit } from "@nestjs/common";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as nodemailer from "nodemailer";
@@ -17,7 +17,7 @@ import type { Attachment } from "nodemailer/lib/mailer";
  * el log del servidor, para poder operar en desarrollo.
  */
 @Injectable()
-export class CorreoService {
+export class CorreoService implements OnModuleInit {
   private readonly log = new Logger(CorreoService.name);
   private readonly transporter: Transporter | null;
 
@@ -32,6 +32,17 @@ export class CorreoService {
         })
       : null;
     if (!host) this.log.warn("SMTP_HOST no configurado: los correos se escriben en el log en vez de enviarse.");
+  }
+
+  /** Al arrancar, comprueba la conexión y las credenciales SMTP (no bloquea: solo deja el resultado en el log). */
+  onModuleInit(): void {
+    if (!this.transporter) return;
+    this.transporter
+      .verify()
+      .then(() => this.log.log(`SMTP listo: ${process.env.SMTP_HOST}:${process.env.SMTP_PORT ?? 587}`))
+      .catch((err: Error) =>
+        this.log.error(`SMTP configurado pero no responde o rechaza las credenciales (${err.message}). Las invitaciones no saldrán por correo.`),
+      );
   }
 
   get smtpConfigurado(): boolean {
@@ -59,7 +70,9 @@ export class CorreoService {
   ): Promise<boolean> {
     const lista = Array.isArray(para) ? para.join(", ") : para;
     if (!this.transporter) {
-      this.log.log(`[correo no enviado — sin SMTP] Para: ${lista} | ${asunto}\n${texto}`);
+      // El cuerpo puede traer un enlace de un solo uso: solo se muestra en desarrollo.
+      const detalle = process.env.NODE_ENV === "production" ? "" : `\n${texto}`;
+      this.log.log(`[correo no enviado — sin SMTP] Para: ${lista} | ${asunto}${detalle}`);
       return false;
     }
     try {
@@ -78,21 +91,34 @@ export class CorreoService {
     }
   }
 
-  async bienvenida(para: string, nombre: string, passwordInicial: string): Promise<boolean> {
-    const url = `${this.appUrl}/`;
+  /** Enlace con el que una cuenta nueva (o restablecida) elige su contraseña. No lleva ninguna clave. */
+  urlInvitacion(token: string): string {
+    return `${this.appUrl}/?restablecer=${encodeURIComponent(token)}`;
+  }
+
+  async invitacion(para: string, nombre: string, token: string, horas: number): Promise<boolean> {
+    const url = this.urlInvitacion(token);
     const texto =
-      `Hola ${nombre},\n\nSe creó tu cuenta en CorpIA.\n\n` +
-      `Usuario: ${para}\nContraseña inicial: ${passwordInicial}\n\n` +
-      `Entra en ${url}. Al ingresar se te pedirá cambiar la contraseña.\n`;
+      `Hola ${nombre},\n\nSe creó tu cuenta en CorpIA (o se restableció tu acceso).\n\n` +
+      `Elige tu contraseña con este enlace (vale ${horas} horas y sirve una sola vez):\n\n${url}\n\n` +
+      `Tu usuario es este mismo correo: ${para}\nSi no esperabas este mensaje, ignóralo.\n`;
     const html = plantilla(
       `Hola ${esc(nombre)},`,
-      `<p>Se creó tu cuenta en CorpIA.</p>
-       <p><b>Usuario:</b> ${esc(para)}<br><b>Contraseña inicial:</b> ${esc(passwordInicial)}</p>
-       <p>Al ingresar se te pedirá cambiar la contraseña.</p>`,
+      `<p>Se creó tu cuenta en CorpIA (o se restableció tu acceso).</p>
+       <p>Elige tu contraseña con el botón de abajo. El enlace vale ${horas} horas y sirve una sola vez.</p>
+       <p><b>Tu usuario:</b> ${esc(para)}</p>
+       <p style="color:#66728A;font-size:12px">Si no esperabas este mensaje, ignóralo.</p>`,
       url,
-      "Entrar a CorpIA",
+      "Elegir mi contraseña",
     );
-    return this.enviar(para, "Tu cuenta en CorpIA", texto, html);
+    return this.enviar(para, "Tu acceso a CorpIA", texto, html);
+  }
+
+  /** Correo de prueba para comprobar que el envío funciona (lo pide un admin a su propio correo). */
+  async prueba(para: string): Promise<boolean> {
+    const texto = "Este es un correo de prueba de CorpIA. Si lo recibes, el envío de correos está funcionando.\n";
+    const html = plantilla("Prueba de correo", "<p>Si lo recibes, el envío de correos de CorpIA está funcionando.</p>", this.appUrl + "/", "Abrir CorpIA");
+    return this.enviar(para, "Prueba de correo — CorpIA", texto, html);
   }
 
   async recuperacion(para: string, nombre: string, token: string, minutos: number): Promise<boolean> {

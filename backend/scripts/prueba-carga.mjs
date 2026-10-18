@@ -55,7 +55,10 @@ const api = spawn(process.execPath, ["dist/main.js"], {
     PORT: String(PUERTO),
     JWT_SECRET: randomBytes(48).toString("hex"),
     COOKIE_SECURE: "false",
-    CORS_ORIGIN: "http://localhost:5173",
+    // En producción la API exige una dirección pública (no localhost): se simula con un dominio de prueba.
+    APP_URL: "https://carga.corpia.test",
+    CORS_ORIGIN: "https://carga.corpia.test",
+    TRUST_PROXY: "1",
     // Todo sale de 127.0.0.1: sin esto el límite por IP cortaría la prueba.
     // En producción 50 personas de una oficina comparten IP: ver el informe.
     RATE_LIMIT_POR_MINUTO: "1000000",
@@ -135,47 +138,47 @@ function planInput(lunes, k) {
 const resultados = { fecha: new Date().toISOString(), usuarios: N_USUARIOS, duracion: DURACION, fases: {} };
 
 async function prepararUsuarios() {
-  // Admin: entra con Corpia123 y cambia la clave (como en la vida real).
+  // Admin: no existe una clave inicial. `crear-admin` imprime un enlace de un solo uso y con él se elige la clave
+  // (como en la vida real). Re-corrida: si ya tiene la suya, entra directo.
   const claveAdmin = "CargaAdmin2026x";
-  // Primera corrida: entra con la inicial y la cambia. Re-corrida: ya tiene la suya.
   let r = await llamar("POST", "/auth/login", { body: { email: ADMIN, password: claveAdmin } });
   if (r.status !== 200) {
-    r = await llamar("POST", "/auth/login", { body: { email: ADMIN, password: "Corpia123" } });
+    const salida = execSync(`npx ts-node scripts/crear-admin.ts --email ${ADMIN} --nombre "Admin Carga"`, { cwd: root, env: entornoDb, encoding: "utf8" });
+    const token = decodeURIComponent((salida.match(/restablecer=([\w%-]+)/) ?? [])[1] ?? "");
+    if (!token) throw new Error("crear-admin no entregó el enlace de acceso");
+    r = await llamar("POST", "/auth/restablecer-password", { body: { token, nueva: claveAdmin } });
+    if (r.status !== 200) throw new Error(`elegir clave del admin: ${r.status} ${JSON.stringify(r.json)}`);
+    r = await llamar("POST", "/auth/login", { body: { email: ADMIN, password: claveAdmin } });
     if (r.status !== 200) throw new Error(`login admin: ${r.status} ${JSON.stringify(r.json)}`);
-    r = await llamar("POST", "/auth/cambiar-password", { cookie: r.cookie, body: { actual: "Corpia123", nueva: claveAdmin } });
-    if (r.status !== 200) throw new Error(`cambio clave admin: ${r.status} ${JSON.stringify(r.json)}`);
   }
   const admin = r.cookie;
 
-  const existentes = new Set(((await llamar("GET", "/usuarios", { cookie: admin })).json ?? []).map((u) => u.email));
   const emails = Array.from({ length: N_USUARIOS }, (_, i) => `carga${String(i + 1).padStart(2, "0")}@corpia.test`);
+  const existentes = new Map(((await llamar("GET", "/usuarios", { cookie: admin })).json ?? []).map((u) => [u.email, u.id]));
+  const tokens = [];
   for (const [i, email] of emails.entries()) {
     const rol = i % 10 === 0 ? "auditor" : i % 5 === 0 ? "admin_campo" : "general";
-    if (existentes.has(email)) {
-      const lista = (await llamar("GET", "/usuarios", { cookie: admin })).json;
-      const u = lista.find((x) => x.email === email);
-      await llamar("POST", `/usuarios/${u.id}/restablecer-password`, { cookie: admin });
-    } else {
-      const c = await llamar("POST", "/usuarios", {
-        cookie: admin,
-        body: { nombre: `Usuario Carga ${i + 1}`, email, rol, camposAsignados: rol === "admin_campo" ? [CAMPO] : [] },
-      });
-      if (c.status !== 201) throw new Error(`crear ${email}: ${c.status} ${JSON.stringify(c.json)}`);
-    }
+    // Crear (o restablecer, si ya existía): sin SMTP, la respuesta trae el enlace de invitación.
+    const c = existentes.has(email)
+      ? await llamar("POST", `/usuarios/${existentes.get(email)}/restablecer-password`, { cookie: admin })
+      : await llamar("POST", "/usuarios", {
+          cookie: admin,
+          body: { nombre: `Usuario Carga ${i + 1}`, email, rol, camposAsignados: rol === "admin_campo" ? [CAMPO] : [] },
+        });
+    if (![200, 201].includes(c.status) || !c.json?.enlaceInvitacion) throw new Error(`invitar ${email}: ${c.status} ${JSON.stringify(c.json)}`);
+    tokens.push(decodeURIComponent(c.json.enlaceInvitacion.split("restablecer=")[1]));
   }
 
-  // FASE 1 — 50 logins a la vez con la clave inicial, luego el cambio obligatorio.
-  const t0 = performance.now();
-  const logins = await Promise.all(emails.map((email) => llamar("POST", "/auth/login", { body: { email, password: "Corpia123" } })));
-  const totalLogin = performance.now() - t0;
+  // FASE 1 — 50 personas eligen su contraseña con el enlace a la vez, y luego entran a la vez.
   const cambios = await Promise.all(
-    logins.map((l, i) =>
-      llamar("POST", "/auth/cambiar-password", { cookie: l.cookie, body: { actual: "Corpia123", nueva: `Carga${i}Riego2026` } }),
-    ),
+    tokens.map((token, i) => llamar("POST", "/auth/restablecer-password", { body: { token, nueva: `Carga${i}Riego2026` } })),
   );
+  const t0 = performance.now();
+  const logins = await Promise.all(emails.map((email, i) => llamar("POST", "/auth/login", { body: { email, password: `Carga${i}Riego2026` } })));
+  const totalLogin = performance.now() - t0;
   const fallidos = [...logins, ...cambios].filter((x) => x.status !== 200).length;
   resultados.fases.logins = {
-    descripcion: `${N_USUARIOS} logins simultáneos + ${N_USUARIOS} cambios de clave simultáneos`,
+    descripcion: `${N_USUARIOS} elecciones de contraseña (enlace) simultáneas + ${N_USUARIOS} logins simultáneos`,
     loginP50: r0(pct(logins.map((l) => l.ms), 50)),
     loginP95: r0(pct(logins.map((l) => l.ms), 95)),
     loginMax: r0(Math.max(...logins.map((l) => l.ms))),
@@ -184,7 +187,7 @@ async function prepararUsuarios() {
     errores: fallidos,
   };
   console.log("Fase 1 (logins):", resultados.fases.logins);
-  return cambios.map((c, i) => ({ cookie: c.cookie, rol: i % 10 === 0 ? "auditor" : "editor", i }));
+  return logins.map((l, i) => ({ cookie: l.cookie, rol: i % 10 === 0 ? "auditor" : "editor", i }));
 }
 
 let CAMPOS = [CAMPO];

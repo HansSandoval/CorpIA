@@ -16,6 +16,8 @@ const HASH_DUMMY = "$2b$12$C6UzMDM.H6dfI/f/IKcEeO2q6q6q6q6q6q6q6q6q6q6q6q6q6q6q6
 const MAX_INTENTOS = 5;
 const MINUTOS_BLOQUEO = 15;
 export const MINUTOS_TOKEN_RECUPERACION = 30;
+/** Vigencia del enlace con el que una cuenta nueva (o restablecida por un admin) elige su contraseña. */
+export const HORAS_INVITACION = 72;
 const MAX_TOKENS_RECUPERACION_POR_HORA = 3;
 const MENSAJE_LOGIN = "Correo o contraseña incorrectos, o cuenta bloqueada temporalmente.";
 
@@ -202,6 +204,27 @@ export class AuthService {
     ]);
     this.auditoria.registrar({ usuarioId: u.id, accion: "recuperacion_solicitada", ip: ctx.ip });
     await this.correo.recuperacion(u.email, u.nombre, token, MINUTOS_TOKEN_RECUPERACION);
+  }
+
+  /**
+   * Enlace de un solo uso para que la persona ponga SU contraseña (cuenta nueva o restablecida por
+   * un admin). Invalida los enlaces anteriores sin usar. Devuelve el token en claro: solo se guarda
+   * su huella, así que esta es la única vez que existe.
+   */
+  async emitirInvitacion(usuarioId: string, ip?: string | null): Promise<{ token: string; horas: number }> {
+    const token = randomBytes(32).toString("base64url");
+    await this.prisma.$transaction([
+      this.prisma.tokenRecuperacion.updateMany({ where: { usuarioId, usadoEn: null }, data: { usadoEn: new Date() } }),
+      this.prisma.tokenRecuperacion.create({
+        data: {
+          usuarioId,
+          tokenHash: sha256(token),
+          expiraEn: new Date(Date.now() + HORAS_INVITACION * 3600_000),
+          ip: ip?.slice(0, 64) ?? null,
+        },
+      }),
+    ]);
+    return { token, horas: HORAS_INVITACION };
   }
 
   async restablecerPassword(token: string, nueva: string, ctx: Contexto): Promise<void> {

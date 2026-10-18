@@ -19,6 +19,7 @@ export class EtoValorDto {
   @ValidateIf((o: EtoValorDto) => o.eto !== null)
   @IsNumber()
   @Min(0)
+  @Max(1000) // la columna es Decimal(6,2): más de 9.999,99 daba 500
   eto!: number | null;
 }
 
