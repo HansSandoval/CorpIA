@@ -14,7 +14,19 @@ HORA="${HORA_RESPALDO:-02:30}"
 RETENCION="${RETENCION_DIAS:-30}"
 mkdir -p "$DESTINO"
 
+# Tras reiniciar el servidor los contenedores arrancan en cualquier orden: se espera a que la base acepte conexiones
+# (hasta 3 min) en vez de fallar el respaldo y quedar sin copia hasta el día siguiente.
+esperar_base() {
+  intentos=0
+  until pg_isready -q -t 3; do
+    intentos=$((intentos + 1))
+    [ "$intentos" -ge 60 ] && { echo "[$(date '+%F %T')] la base no responde tras 3 minutos" >&2; return 1; }
+    sleep 3
+  done
+}
+
 respaldar() {
+  esperar_base || return 1
   sello="$(date +%Y%m%d-%H%M%S)"
   tmp="$DESTINO/.riego-$sello.dump.parcial"
   final="$DESTINO/riego-$sello.dump"
