@@ -189,6 +189,7 @@ services:
     command: ["sh", "-c", "[ -n \"$$DOMINIO\" ] || { echo 'Define DOMINIO en .env para usar el perfil https' >&2; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
     environment:
       DOMINIO: ${DOMINIO:-}
+      DOMINIO_ANTERIOR: ${DOMINIO_ANTERIOR:-localhost}
     ports:
       - "80:80"
       - "443:443"

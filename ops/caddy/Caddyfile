@@ -9,3 +9,14 @@
 		-Server
 	}
 }
+
+# www.<dominio> lleva al dominio principal.
+www.{$DOMINIO} {
+	redir https://{$DOMINIO}{uri} permanent
+}
+
+# Dominio anterior (DOMINIO_ANTERIOR en .env): mientras siga apuntando a este servidor, redirige al actual para que
+# los enlaces viejos sigan funcionando. Sin definirlo, este bloque queda en «localhost» y no hace nada.
+{$DOMINIO_ANTERIOR:localhost} {
+	redir https://{$DOMINIO}{uri} permanent
+}
