@@ -145,6 +145,56 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
     });
   });
 
+  describe("Programa diario — horas editables por turno", () => {
+    const FECHA = "2040-03-05";
+    const url = `/campos/${CAMPO}/programa-diario`;
+
+    it("un día sin guardar parte con 24 turnos en hora exacta", async () => {
+      const res = await api().get(`${url}?fecha=${FECHA}`).expect(200);
+      expect(res.body.turnos).toHaveLength(24);
+      expect(res.body.turnos[0].horaInicio).toBe("17:00");
+      expect(res.body.turnos.every((t: { horaInicio: string }) => t.horaInicio.endsWith(":00"))).toBe(true);
+    });
+
+    it("guarda la hora cambiada de un turno (también vacío) y lo devuelve en orden de hora", async () => {
+      const turnos = [
+        { orden: 15, horaInicio: "08:15", bloques: [BLOQUE_REAL] },
+        { orden: 16, horaInicio: "09:40", bloques: [] },
+      ];
+      const put = await api().put(url).send({ fecha: FECHA, turnos }).expect(200);
+      const horas = put.body.turnos.map((t: { horaInicio: string }) => t.horaInicio);
+      expect(horas).toHaveLength(24);
+      expect(horas[15]).toBe("08:15");
+      expect(horas[16]).toBe("09:40");
+      expect(put.body.turnos[15].bloques).toEqual([BLOQUE_REAL]);
+
+      const get = await api().get(`${url}?fecha=${FECHA}`).expect(200);
+      expect(get.body.turnos[15]).toMatchObject({ horaInicio: "08:15", bloques: [BLOQUE_REAL] });
+      expect(get.body.turnos[16]).toMatchObject({ horaInicio: "09:40", bloques: [] });
+    });
+
+    it("un turno sin hora en el pedido conserva la que ya tenía el día", async () => {
+      await api().put(url).send({ fecha: FECHA, turnos: [{ orden: 15, bloques: [BLOQUE_REAL] }] }).expect(200);
+      const get = await api().get(`${url}?fecha=${FECHA}`).expect(200);
+      expect(get.body.turnos[15].horaInicio).toBe("08:15");
+    });
+
+    it("400 con una hora mal escrita o repetida", async () => {
+      await api().put(url).send({ fecha: FECHA, turnos: [{ orden: 0, horaInicio: "8:00", bloques: [] }] }).expect(400);
+      await api().put(url).send({ fecha: FECHA, turnos: [{ orden: 0, horaInicio: "18:00", bloques: [] }] }).expect(400);
+    });
+
+    it("el automático usa las horas que se le pasan", async () => {
+      const horas = Array.from({ length: 24 }, (_, i) => `${String((17 + i) % 24).padStart(2, "0")}:00`);
+      horas[0] = "09:15";
+      const res = await api()
+        .post(`${url}/auto`)
+        .send({ fecha: FECHA, bloquesPorSector: { "600": [BLOQUE_REAL] }, horas })
+        .expect(201);
+      expect(res.body.turnos[0].bloques).toEqual([BLOQUE_REAL]);
+    });
+  });
+
   describe("RiegoLargoInputDto — PUT riego/largo", () => {
     it("400 sin bloqueId", async () => {
       await api()

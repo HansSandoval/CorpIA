@@ -14,8 +14,8 @@ import { parsearEvento } from "./parser.logic";
 
 /**
  * Desde esta hora un riego ya es del día siguiente de la planificación: queda
- * entre el último turno del programa diario (16:30) y el primero (17:30).
- * Ver `TURNOS_FIJOS` en contracts.
+ * entre el último turno del programa diario (16:00) y el primero (17:00).
+ * Ver `INICIO_JORNADA` y `TURNOS_BASE` en contracts.
  */
 export const HORA_CORTE_JORNADA = "17:00";
 

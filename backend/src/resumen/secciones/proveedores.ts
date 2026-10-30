@@ -7,6 +7,9 @@ import { MARGEN_CUMPLIMIENTO, type SeccionResumen } from "../../contracts";
 import type { ContextoResumen, ProveedorSeccion } from "../seccion";
 import { construirSeccionRiego } from "./riego.logic";
 import { construirSeccionClima } from "./clima.logic";
+import { construirSeccionHeladas } from "./heladas.logic";
+import { InformeIccService } from "../../informe-icc/informe-icc.service";
+import { diasSemana } from "../../lib/fecha";
 
 /** Semanas de historia que muestra la tendencia del resumen. */
 const SEMANAS_TENDENCIA = 8;
@@ -55,5 +58,19 @@ export class SeccionClima implements ProveedorSeccion {
     ]);
     const s = c.semanaDatos(ctx.lunes, bloques, clima, [], eto);
     return construirSeccionClima({ dias: s.dias, etoTeorica: s.et0, etoReal: s.et0Real, lluvia: s.lluvia });
+  }
+}
+
+/** Control de heladas: lo que el ICC activó solo en la semana. No pasa por la planificación. */
+@Injectable()
+export class SeccionHeladas implements ProveedorSeccion {
+  readonly id = "heladas";
+  readonly orden = 15;
+
+  constructor(private readonly icc: InformeIccService) {}
+
+  async construir(ctx: ContextoResumen): Promise<SeccionResumen> {
+    const { activaciones } = await this.icc.heladas(ctx.campoId, ctx.lunes, ctx.domingo);
+    return construirSeccionHeladas({ dias: diasSemana(ctx.lunes), activaciones });
   }
 }

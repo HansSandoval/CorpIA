@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SimuladorRiegoService } from "../riego/simulador-riego.service";
-import { TOPE_FILAS_ICC, type CargaIcc, type ResultadoCargaIcc, type RiegoIccDia } from "../contracts";
+import { TOPE_FILAS_ICC, type CargaIcc, type ControlHeladas, type ResultadoCargaIcc, type RiegoIccDia } from "../contracts";
 import { diasEntre, hoyLocal, sumarDias } from "../lib/fecha";
 import { redondear } from "./agregador.logic";
 import { ErrorDeLectura, leerInformeXls, type InformeLeido } from "./lector-xls";
@@ -222,6 +222,39 @@ export class InformeIccService {
         observaciones: f.observaciones,
       };
     });
+  }
+
+  /**
+   * Control de heladas: las activaciones del rango. Salen de los ciclos del ICC de tipo
+   * `helada` (programas con "HELADA" o "CH" en el nombre), que arrancan solos. Sin fechas,
+   * los últimos 7 días.
+   */
+  async heladas(campoId: string, desde?: string, hasta?: string): Promise<ControlHeladas> {
+    const campo = await this.campoUuid(campoId);
+    const h = hasta ?? (desde ? sumarDias(desde, 6) : hoyLocal());
+    const d = desde ?? sumarDias(h, -6);
+    if (diasEntre(d, h) > MAX_DIAS_DETALLE) {
+      throw new BadRequestException(`Las heladas admiten hasta ${MAX_DIAS_DETALLE} días por consulta.`);
+    }
+    const filas = await this.prisma.iccCiclo.findMany({
+      where: { campoId: campo, tipo: "helada", jornada: { gte: aDia(d), lte: aDia(h) } },
+      orderBy: [{ inicio: "asc" }, { id: "asc" }],
+      select: { programa: true, jornada: true, inicio: true, fin: true, horasReloj: true, cierre: true, caudalM3h: true, flujoEsperadoM3h: true },
+    });
+    return {
+      desde: d,
+      hasta: h,
+      activaciones: filas.map((f) => ({
+        programa: f.programa,
+        jornada: f.jornada ? deDia(f.jornada) : null,
+        inicio: aTexto(f.inicio),
+        fin: aTexto(f.fin),
+        horas: num(f.horasReloj),
+        cierre: f.cierre as "cerrado" | "sin_cierre" | "sin_inicio",
+        caudalM3h: num(f.caudalM3h),
+        flujoEsperadoM3h: num(f.flujoEsperadoM3h),
+      })),
+    };
   }
 
   // ------------------------------------------------------------------ interno

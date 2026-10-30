@@ -3,7 +3,7 @@ import { FUENTE_DATOS, type FuenteDatos } from "../datos/fuente-datos";
 import * as c from "../datos/calculos";
 import { generarPlanAuto, type BloqueAuto } from "./plan-auto.logic";
 import { PlanStore, type PlanGuardado } from "./plan-store";
-import { SECTORES } from "../contracts";
+import { SECTORES, zonaDe } from "../contracts";
 import { diasEntre, diasSemana, hoyLocal, lunesDe, sumarDias } from "../lib/fecha";
 import type {
   AutoPlanRequest,
@@ -186,12 +186,12 @@ export class PlanificacionService {
       }
     }
 
-    const bloquesAuto: BloqueAuto[] = bloques.map((b) => ({
-      id: b.id,
-      zona: b.orientacion === "O" ? "ORIENTE" : "PONIENTE",
-      mmPorRiego: b.mmPorRiego,
-      horasNormales: b.horasNormales ?? 2,
-    }));
+    // Sin plantilla de reposición (sector Clonal) no hay % ni demanda mensual con
+    // qué repartir riegos: el automático no los toca, se planifican a mano.
+    const bloquesAuto: BloqueAuto[] = bloques.flatMap((b) => {
+      const zona = zonaDe(b);
+      return zona ? [{ id: b.id, zona, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
+    });
 
     const largoResuelto = await this.riegoLargoResuelto(campoId);
 

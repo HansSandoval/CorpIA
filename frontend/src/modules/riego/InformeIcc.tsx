@@ -336,6 +336,72 @@ export function CortesCaudalIcc({ campoId, semana, carga }: { campoId: string; s
   );
 }
 
+/**
+ * Control de heladas de la semana: lo que el ICC activó solo (programas con "HELADA" en el
+ * nombre). Es aparte del riego: no se planifica ni cuenta para el cumplimiento de los bloques.
+ */
+export function ControlHeladas({ campoId, semana, carga }: { campoId: string; semana: Semana; carga: CargaIccEstado }) {
+  const { version } = carga;
+  const heladasQ = useAsync(() => api.heladasIcc(campoId, semana.dias[0], semana.dias[6]), [campoId, semana.lunes, version]);
+  const acts = heladasQ.data?.activaciones ?? [];
+  const horas = acts.reduce((t, a) => t + (a.horas ?? 0), 0);
+
+  return (
+    <Section
+      title="Control heladas"
+      flush
+      right={
+        acts.length > 0 ? (
+          <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted }}>
+            {acts.length} {acts.length === 1 ? "activación" : "activaciones"} · {num(horas, 1)} h
+          </span>
+        ) : undefined
+      }
+    >
+      {acts.length === 0 ? (
+        <div style={{ padding: "14px", fontFamily: FONT_SANS, fontSize: 13, color: heladasQ.error ? T.alert : T.muted }}>
+          {heladasQ.error ? `No se pudo leer el control de heladas: ${heladasQ.error.message}` : heladasQ.loading ? "Cargando…" : "Sin activaciones esta semana."}
+        </div>
+      ) : (
+        <div className="tabla-desliza" style={{ overflowX: "auto", opacity: heladasQ.loading ? 0.55 : 1 }}>
+          <table style={{ borderCollapse: "collapse", width: "100%" }}>
+            <thead>
+              <tr>
+                <th style={{ ...th, ...izq }}>Día</th>
+                <th style={{ ...th, ...izq }}>Programa</th>
+                <th style={th}>Inicio</th>
+                <th style={th}>Fin</th>
+                <th style={th}>Horas</th>
+                <th style={th}>Caudal m³/h</th>
+                <th style={{ ...th, ...izq }}>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {acts.map((a, i) => {
+                const dia = a.jornada ? etiquetaDiaCorta(a.jornada) : null;
+                const abierta = a.cierre !== "cerrado";
+                return (
+                  <tr key={`${a.programa}|${a.inicio}|${i}`}>
+                    <td style={{ ...td, ...izq }}>{dia ? `${dia.dia} ${dia.num}` : "—"}</td>
+                    <td style={{ ...td, ...izq, color: T.ink }}>{a.programa}</td>
+                    <td style={td}>{a.inicio ? a.inicio.slice(11, 16) : "—"}</td>
+                    <td style={td}>{a.fin ? a.fin.slice(11, 16) : "—"}</td>
+                    <td style={{ ...td, color: T.ink }}>{a.horas == null ? "—" : num(a.horas, 1)}</td>
+                    <td style={td}>{a.caudalM3h ? num(a.caudalM3h, 1) : "—"}</td>
+                    <td style={{ ...td, ...izq, color: abierta ? T.alert : td.color }}>
+                      {a.cierre === "cerrado" ? "cerrada" : a.cierre === "sin_cierre" ? "sin cierre" : "sin inicio"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function Desviacion({ pct }: { pct: number | null }) {
   if (pct == null) return <td style={td}>—</td>;
   const fuera = Math.abs(pct) >= UMBRAL_CAUDAL_PCT;

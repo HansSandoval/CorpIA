@@ -269,6 +269,46 @@ El contrato vive en `backend/src/contracts/index.ts` y `frontend/src/api/types.t
 - Índices de FK agregados: `usuarios_campos(campo_id)`,
   `caudalimetro_mensual(bloque_id, anio)`, `plan_bloque_dia(bloque_id, dia)`.
 
+## 8b. Sector Clonal y control de heladas [2026-10-30]
+
+- **Sector "Clonal"**: 4 bloques `Proyecto(B1)`…`Proyecto(B4)` (migración
+  `20261030000000_bloques_clonal`). No son huerto de paltos: `orientacion` y
+  `plantilla_riego_id` son NULL (la columna `orientacion` pasó a nullable), así que
+  no tienen % de reposición mensual y **el plan automático no los toca** (`zonaDe(b)`
+  = null; se planifican a mano). El `pp` (1,333 mm/h) sale de Q ÷ (ha × 10); las
+  horas normales quedan sin dato — sin ellas no hay mm por riego, la grilla muestra
+  «—» en vez de un % y no marca alertas. Se ven en planificación semanal y en el
+  programa diario (columna «Clonal», dentro del automático como cualquier sector).
+- **ICC**: «Bloque N RIEGO» es el riego de `Proyecto(BN)` (`aliasBloques` en
+  `informe-icc/catalogo.ts`). Todo programa con «HELADA» o «CH» en el nombre es **control
+  de heladas**: se activa solo, no es riego de un bloque y no entra a la planificación.
+- **Control heladas**: `GET /campos/:id/riego/icc/heladas?desde&hasta` (ciclos `helada`
+  de `icc_ciclo`). Se muestra en Riego automatizado (sección «Control heladas», debajo de
+  «Cortes y caudal») y en el Resumen ejecutivo como sección propia (`SeccionHeladas`, orden
+  15): panel, correo y PDF la dibujan solos.
+- No se usan todavía los caudales de heladas de la planilla (Bloque N CH: 31, 24, 25 y
+  32 L/s) para comparar contra lo medido.
+
+## 8c. Programa diario: hora exacta y horas editables [2026-10-30]
+
+- Son **24 turnos, uno por hora exacta** (`TURNOS_BASE`: 17:00, 18:00 … 16:00; la
+  jornada va de las 17:00 a las 16:59, mismo corte del ICC) — antes eran fijos «y media»
+  (17:30 … 16:30). A lo más un bloque por sector en cada turno, para todos los sectores
+  (Clonal incluido); la meta de caudal (68-82 L/s) y las prioridades horarias del
+  automático siguen igual, con la ventana ahora 08:00-16:00 (tarde hasta las 19:00).
+- **La hora de cada turno se edita** en el propio programa del día (clic en la hora;
+  se aplica al salir del campo o con Enter). Los turnos quedan siempre en orden de hora
+  con sus bloques, y dos turnos no pueden tener la misma hora. La cantidad sigue siendo
+  24 (no se agregan ni quitan turnos).
+- **Persistencia**: `programa_diario_turno.hora_inicio` ya existía (sin migración). Se
+  guardan los turnos con bloques **o** con la hora distinta de la base; un turno sin hora
+  en el pedido conserva la que ya tenía el día. Un día guardado antes del cambio (todas
+  sus horas «y media») se sigue viendo con esas horas hasta que se editen.
+- El automático (`POST .../programa-diario/auto`) recibe `horas` opcional (las del día
+  en pantalla) y prioriza según ellas. Reglas puras en `programa-diario.logic.ts`
+  (`horasDelDia`, `armarTurnos`, `ordenarPorHora`) con port en
+  `frontend/src/lib/programaDiario.ts`.
+
 ## 9. Pendiente de confirmar (no bloquea)
 
 1. **"x2 de 4hr"** del riego largo — ¿un día de ~8 h o dos días seguidos?

@@ -12,8 +12,8 @@ import { simularHoras } from "@/lib/simuladorRiego";
 import { construirSeccionRiego } from "@/lib/seccionRiego";
 import { construirSeccionClima } from "@/lib/seccionClima";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
-import { generarProgramaDiario } from "@/lib/programaDiario";
-import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_FIJOS } from "./types";
+import { armarTurnos, generarProgramaDiario, horasDelDia } from "@/lib/programaDiario";
+import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_BASE, zonaDe } from "./types";
 import {
   guardarAyuda,
   guardarEto,
@@ -39,6 +39,7 @@ import type {
   ComparacionRiego,
   ResultadoCargaIcc,
   RiegoIccDia,
+  ControlHeladas,
   MesRegistro,
   EtoHistorico,
   EtoHistoricoInput,
@@ -77,7 +78,37 @@ export function mockCampos(): Campo[] {
 }
 
 // --------------------------------------------------------------- bloques
+/**
+ * Los 4 bloques del sector Clonal, igual que en la base (migración
+ * `20261030000000_bloques_clonal`). No vienen del Excel: sin orientación, sin plantilla
+ * y sin horas normales (la planilla del fundo no las trae).
+ */
+const CLONAL: Bloque[] = [
+  ["Proyecto(B1)", 7.57, 28.04],
+  ["Proyecto(B2)", 5.89, 21.81],
+  ["Proyecto(B3)", 6.22, 23.04],
+  ["Proyecto(B4)", 7.61, 28.19],
+].map(([codigo, ha, ls]) => ({
+  id: codigo as string,
+  codigo: codigo as string,
+  campoId: CAMPO_ID,
+  sector: "Clonal",
+  orientacion: null,
+  especie: "",
+  variedad: "",
+  anioPlantacion: null,
+  superficieHa: ha as number,
+  ppSistemaMmh: 1.333,
+  horasNormales: null,
+  mmPorRiego: 0,
+  caudalLs: ls as number,
+}));
+
 export function mockBloques(campoId = CAMPO_ID): Bloque[] {
+  return [...mockBloquesExcel(campoId), ...CLONAL.map((b) => ({ ...b, campoId }))];
+}
+
+function mockBloquesExcel(campoId: string): Bloque[] {
   return EXCEL.bloques.map((b) => ({
     id: b.codigo,
     codigo: b.codigo,
@@ -704,12 +735,11 @@ export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlan
     dias,
     modo: req.modo,
     frecuenciaDias: req.frecuenciaDias ?? 2,
-    bloques: bloques.map((b) => ({
-      id: b.id,
-      zona: b.orientacion === "O" ? "ORIENTE" : "PONIENTE",
-      mmPorRiego: b.mmPorRiego,
-      horasNormales: b.horasNormales ?? 2,
-    })),
+    // Sin plantilla (sector Clonal) el automático no los toca.
+    bloques: bloques.flatMap((b) => {
+      const zona = zonaDe(b);
+      return zona ? [{ id: b.id, zona, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
+    }),
     pctReposicion: pctReposicionPorZona(),
     etoDia: (iso) => etoDiaRef(eto, iso),
     ultimoRiego,
@@ -763,17 +793,18 @@ export function mockCaudalimetro(_campoId = CAMPO_ID, anio = 2026): Caudalimetro
 }
 
 // ------------------------------------------------------------ programa diario
-// Los turnos son fijos (TURNOS_FIJOS) — siempre los 24, en ese orden, todos
-// los días. Lo único que se guarda por día es qué bloques quedaron en cada uno.
+// 24 turnos, uno por hora exacta; la hora de cada turno es editable y se guarda
+// con el día (igual que en el backend, ver `programa-diario.logic.ts`).
 export function mockProgramaDiario(campoId = CAMPO_ID, fecha: string): ProgramaDiario {
   const guardado = leerProgramaDiario(campoId, fecha);
-  const porHora = new Map((guardado?.turnos ?? []).map((t) => [t.horaInicio, t.bloques]));
+  const guardados = guardado?.turnos ?? [];
+  const bloquesPorOrden = new Map(guardados.map((t) => [t.orden, t.bloques]));
   return {
     fecha,
-    turnos: TURNOS_FIJOS.map((horaInicio, orden) => ({
+    turnos: horasDelDia(guardados).map((horaInicio, orden) => ({
       orden,
       horaInicio,
-      bloques: porHora.get(horaInicio) ?? [],
+      bloques: bloquesPorOrden.get(orden) ?? [],
     })),
     guardado: guardado != null,
     nota: guardado?.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO,
@@ -781,22 +812,19 @@ export function mockProgramaDiario(campoId = CAMPO_ID, fecha: string): ProgramaD
 }
 
 export function mockGuardarProgramaDiario(campoId = CAMPO_ID, input: ProgramaDiarioInput): ProgramaDiario {
-  const porOrden = new Map(input.turnos.map((t) => [t.orden, t.bloques]));
-  const turnos = TURNOS_FIJOS.map((horaInicio, orden) => ({
-    orden,
-    horaInicio,
-    bloques: porOrden.get(orden) ?? [],
-  })).filter((t) => t.bloques.length > 0);
+  const previo = leerProgramaDiario(campoId, input.fecha);
+  const armados = armarTurnos(horasDelDia(previo?.turnos ?? []), input.turnos);
+  const turnos = armados.filter((t) => t.bloques.length > 0 || t.horaInicio !== TURNOS_BASE[t.orden]);
   guardarProgramaDiario(campoId, input.fecha, turnos, input.nota ?? null);
   return mockProgramaDiario(campoId, input.fecha);
 }
 
 export function mockProgramaDiarioAuto(
-  _campoId = CAMPO_ID,
+  campoId = CAMPO_ID,
   req: ProgramaDiarioAutoRequest,
 ): ProgramaDiarioAutoResultado {
-  const caudalPorBloque = new Map(EXCEL.bloques.map((b) => [b.codigo, b.caudal_lts_seg]));
-  return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque);
+  const caudalPorBloque = new Map(mockBloques(campoId).map((b) => [b.codigo, b.caudalLs]));
+  return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque, req.horas ?? TURNOS_BASE);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -834,6 +862,20 @@ export function mockCargarInformeIcc(nombre: string): ResultadoCargaIcc {
 export function mockDeshacerCargaIcc(cargaId: string): CargaIcc[] {
   cargasIccMock = cargasIccMock.filter((c) => c.id !== cargaId);
   return cargasIccMock;
+}
+
+/** Sin informe simulado no hay nada; con uno, dos activaciones de ejemplo dentro del rango (una abierta). */
+export function mockHeladasIcc(desde: string, hasta: string): ControlHeladas {
+  if (!cargasIccMock.length) return { desde, hasta, activaciones: [] };
+  const dia = (n: number) => sumarDias(desde, Math.min(n, diasEntre(desde, hasta)));
+  return {
+    desde,
+    hasta,
+    activaciones: [
+      { programa: "HELADA (S25)", jornada: dia(2), inicio: `${dia(2)}T05:42:10`, fin: `${dia(2)}T06:21:30`, horas: 0.66, cierre: "cerrado", caudalM3h: 0, flujoEsperadoM3h: 0 },
+      { programa: "EMERGENCIA HELADA", jornada: dia(3), inicio: `${dia(3)}T04:15:02`, fin: null, horas: null, cierre: "sin_cierre", caudalM3h: null, flujoEsperadoM3h: null },
+    ],
+  };
 }
 
 export function mockRiegoIccDias(campoId: string, desde: string, hasta: string): RiegoIccDia[] {

@@ -27,8 +27,15 @@ const PATRON_EVENTO = new RegExp(
 const PATRON_ESPERA =
   /^Programa de Irrigacion\s+(?<programa>.+?)\s+esta en espera por falla de comunicacion\.\s*Agua Restante:\s*(?<restante>\d+:\d{2}:\d{2})\.?\s*$/;
 
-/** Un programa es un BLOQUE si su nombre calza "625 6252O". [T6] */
-const PATRON_BLOQUE = /^(?<sector>\d{3})\s+(?<bloque>\d{4}[OP])$/i;
+/**
+ * Un programa es un BLOQUE si es un código de bloque, con o sin el sector delante:
+ * "625 6252O" (como lo escribía el ICC) o "6252O" (así aparecieron los de la 750
+ * desde el 28-sep-2026). Si falta, el sector son los 3 primeros dígitos. [T6]
+ */
+const PATRON_BLOQUE = /^(?:(?<sector>\d{3})\s+)?(?<bloque>\d{4}[OP])$/i;
+
+/** Un nombre que menciona un código de bloque aunque no calce ningún formato: se avisa en cuarentena. */
+const CODIGO_EN_TEXTO = /(?<!\d)\d{4}[OP](?![A-Za-z0-9])/i;
 
 const PARENTESIS_FINAL = /\s*\([^)]*\)\s*$/;
 
@@ -100,7 +107,13 @@ export function clasificar(programa: string, catalogo: Catalogo): Clasificacion 
   const m = PATRON_BLOQUE.exec(programa.trim());
   if (m?.groups) {
     const bloque = m.groups.bloque.toUpperCase();
-    return { tipo: "bloque", bloque, sector: m.groups.sector, orientacion: bloque.slice(-1), nota: null };
+    return { tipo: "bloque", bloque, sector: m.groups.sector ?? bloque.slice(0, 3), orientacion: bloque.slice(-1), nota: null };
+  }
+
+  // Un nombre que no contiene el código pero está declarado como alias de un bloque.
+  const destino = catalogo.aliasBloques.get(norm);
+  if (destino) {
+    return { tipo: "bloque", bloque: destino.bloque, sector: destino.sector, orientacion: destino.orientacion, nota: null };
   }
 
   if (catalogo.ornamentales.has(norm)) return sinBloque("ornamental");
@@ -119,6 +132,13 @@ export function clasificar(programa: string, catalogo: Catalogo): Clasificacion 
     if (norm.startsWith(pref)) return sinBloque("impulsion", `clasificado por prefijo '${pref}'`);
   }
 
+  const parecido = CODIGO_EN_TEXTO.exec(programa);
+  if (parecido) {
+    return sinBloque(
+      "no_clasificado",
+      `el nombre menciona el bloque ${parecido[0].toUpperCase()} pero no calza ningún formato conocido: agrégalo en aliasBloques del catálogo`,
+    );
+  }
   return sinBloque("no_clasificado", "programa no está en ningún catálogo");
 }
 

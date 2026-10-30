@@ -78,8 +78,12 @@ export interface EntradaAuditoria {
   ip: string | null;
 }
 
-/** Los 7 sectores de riego — fijos, no vienen de datos. */
-export const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
+/** Los sectores de riego, en el orden en que se muestran — fijos, no vienen de datos. "Clonal" va al final. */
+export const SECTORES = ["600", "625", "650", "675", "700", "725", "750", "Clonal"];
+
+/** Zona de la plantilla de reposición de un bloque; null = no tiene (sector Clonal). */
+export const zonaDe = (b: { orientacion: "O" | "P" | null }): "ORIENTE" | "PONIENTE" | null =>
+  b.orientacion === "O" ? "ORIENTE" : b.orientacion === "P" ? "PONIENTE" : null;
 
 export interface Campo {
   id: string;
@@ -92,7 +96,8 @@ export interface Bloque {
   codigo: string;
   campoId: string;
   sector: string;
-  orientacion: "O" | "P";
+  /** null en el sector Clonal: no es huerto de paltos, no tiene plantilla de reposición. */
+  orientacion: "O" | "P" | null;
   especie: string;
   variedad: string;
   anioPlantacion: number | null;
@@ -508,12 +513,14 @@ export interface ResumenCampo {
  * para no salirse de la ventana de caudal del sistema. Un turno tiene a lo
  * más un bloque por sector (una sola válvula abierta por sector a la vez).
  *
- * Los turnos son **fijos**: siempre estos 24, en este orden, todos los días
- * — no se agregan, quitan ni cambian de hora. Lo único editable es qué
- * bloque va en cada turno×sector. `VENTANA_INICIO`/`VENTANA_FIN` marcan el
- * horario conveniente de riego, con personal en planta (08:30-16:30); fuera
- * de esa ventana el riego sigue solo (controlador automático), así que un
- * turno ahí no implica horas extra de nadie — es solo una referencia visual.
+ * Los turnos son 24, uno por hora **exacta** (17:00, 18:00 … 16:00; la jornada
+ * va de las 17:00 a las 16:59, el mismo corte del ICC). `TURNOS_BASE` son las
+ * horas con que parte un día nuevo; la hora de cada turno se puede cambiar
+ * en la programación de ese día y se guarda con él (`ProgramaDiarioTurno.
+ * horaInicio`). `VENTANA_INICIO`/`VENTANA_FIN` marcan el horario conveniente
+ * de riego, con personal en planta (08:00-16:00); fuera de esa ventana el
+ * riego sigue solo (controlador automático), así que un turno ahí no implica
+ * horas extra de nadie — es solo una referencia visual.
  *
  * El generador automático (`generarProgramaDiario`) prioriza los turnos en
  * 3 niveles: 1° `VENTANA_INICIO`–`VENTANA_FIN` (horario conveniente), 2° la
@@ -523,25 +530,27 @@ export interface ResumenCampo {
  */
 export const CAUDAL_MIN_LS = 68;
 export const CAUDAL_MAX_LS = 82;
-export const VENTANA_INICIO = "08:30";
-export const VENTANA_FIN = "16:30";
-export const HORA_TARDE_FIN = "19:30";
+export const VENTANA_INICIO = "08:00";
+export const VENTANA_FIN = "16:00";
+export const HORA_TARDE_FIN = "19:00";
+/** Primera hora de la jornada: el día de riego va de las 17:00 a las 16:59 del día siguiente. */
+export const INICIO_JORNADA = "17:00";
 
-export const TURNOS_FIJOS: readonly string[] = [
-  "17:30", "18:30", "19:30", "20:30", "21:30", "22:30", "23:30",
-  "00:30", "01:30", "02:30", "03:30", "04:30", "05:30", "06:30", "07:30",
-  "08:30", "09:30", "10:30", "11:30", "12:30", "13:30", "14:30", "15:30", "16:30",
+export const TURNOS_BASE: readonly string[] = [
+  "17:00", "18:00", "19:00", "20:00", "21:00", "22:00", "23:00",
+  "00:00", "01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00",
+  "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00",
 ];
 
 export interface ProgramaDiarioTurno {
-  orden: number; // índice en TURNOS_FIJOS
-  horaInicio: string; // "HH:MM" — siempre TURNOS_FIJOS[orden]
+  orden: number; // posición en el día (0 = primer turno de la jornada)
+  horaInicio: string; // "HH:MM" — editable por turno; los turnos van en orden de hora desde INICIO_JORNADA
   bloques: string[]; // códigos de bloque, a lo más uno por sector
 }
 
 export interface ProgramaDiario {
   fecha: string; // YYYY-MM-DD
-  turnos: ProgramaDiarioTurno[]; // siempre los 24 de TURNOS_FIJOS, en orden
+  turnos: ProgramaDiarioTurno[]; // siempre 24, en orden de hora
   guardado: boolean;
   /** Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado). */
   nota: string;
@@ -549,8 +558,11 @@ export interface ProgramaDiario {
 
 export interface ProgramaDiarioInput {
   fecha: string;
-  /** Una entrada por turno de TURNOS_FIJOS (24), con lo que quedó asignado. */
-  turnos: { orden: number; bloques: string[] }[];
+  /**
+   * Una entrada por turno (24), con lo que quedó asignado. `horaInicio` es
+   * opcional: sin ella el turno conserva la hora que ya tenía ese día.
+   */
+  turnos: { orden: number; horaInicio?: string; bloques: string[] }[];
   nota?: string;
 }
 
@@ -562,6 +574,8 @@ export const NOTA_PROGRAMA_DIARIO_DEFECTO =
 export interface ProgramaDiarioAutoRequest {
   fecha: string;
   bloquesPorSector: Record<string, string[]>;
+  /** Horas de los turnos del día (24, en orden); sin ellas se usan las de `TURNOS_BASE`. */
+  horas?: string[];
 }
 
 export interface ProgramaDiarioAutoResultado {
@@ -605,6 +619,31 @@ export interface ResultadoCargaIcc extends CargaIcc {
   fallas: number;
   /** Riegos de bloque a los que les falta el inicio o el finalizo. */
   riegosSinCierre: number;
+}
+
+/**
+ * Una activación del control de heladas: un programa del ICC con "HELADA" en el nombre
+ * (o "CH"), que arranca solo. No es riego de un bloque: no entra a la planificación, y se
+ * muestra aparte en Riego automatizado y en el resumen.
+ */
+export interface ActivacionHelada {
+  programa: string;
+  /** Día al que se carga (el del inicio). */
+  jornada: string | null;
+  inicio: string | null; // YYYY-MM-DDTHH:MM:SS, hora del fundo
+  fin: string | null;
+  /** Tiempo de reloj entre inicio y finalizo; el `Agua Restante` de estos programas (99:00:00) no sirve. */
+  horas: number | null;
+  /** cerrado | sin_cierre (el informe no trae el finalizo) | sin_inicio (empezó antes del informe). */
+  cierre: "cerrado" | "sin_cierre" | "sin_inicio";
+  caudalM3h: number | null;
+  flujoEsperadoM3h: number | null;
+}
+
+export interface ControlHeladas {
+  desde: string;
+  hasta: string;
+  activaciones: ActivacionHelada[];
 }
 
 /** Riego de un bloque en un día según el ICC, con el detalle que no cabe en el registro. */

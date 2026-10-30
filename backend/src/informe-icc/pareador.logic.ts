@@ -13,8 +13,8 @@ import { diasEntre, sumarDias } from "../lib/fecha";
 /**
  * Día de la planificación al que pertenece un evento.
  *
- * El programa diario de CorpIA parte a las 17:30 de la tarde anterior y
- * termina con el turno de las 16:30 (`TURNOS_FIJOS`): lo que arranca desde
+ * El programa diario de CorpIA parte a las 17:00 de la tarde anterior y
+ * termina con el turno de las 16:00 (`TURNOS_BASE`): lo que arranca desde
  * `horaCorte` en adelante ya es riego del día siguiente. Con `horaCorte`
  * null la jornada es el día calendario (así trabaja la app de escritorio).
  */
@@ -104,7 +104,10 @@ export function parear(
   };
 
   for (const ev of ordenados) {
-    const clave = ev.programaNorm ?? "";
+    // Un bloque se parea por su CÓDIGO, no por cómo lo nombre el ICC: si a mitad de un
+    // riego el programa pasa de "750 7502O" a "7502O" (o a un alias), el inicio y el
+    // finalizo siguen siendo del mismo riego.
+    const clave = ev.tipo === "bloque" && ev.bloque ? ev.bloque : (ev.programaNorm ?? "");
     const programa = ev.programa || clave;
     descartarSiVencio(clave, ev.ts);
 

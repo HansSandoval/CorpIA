@@ -221,8 +221,9 @@ model Bloque {
   codigo                   String
   /// Sector de riego (600…750): bloques de un mismo sector no riegan a la vez.
   sector                   String   @db.VarChar(10)
-  /// "O" (oriente) o "P" (poniente): define la zona de su plantilla.
-  orientacion              String   @db.Char(1)
+  /// "O" (oriente) o "P" (poniente): define la zona de su plantilla. NULL en el sector
+  /// Clonal: no es huerto de paltos y no tiene plantilla de reposición mensual.
+  orientacion              String?  @db.Char(1)
   /// Duración de un riego estándar (h). mm por riego = precipitación × horas normales.
   horasNormales            Decimal? @map("horas_normales") @db.Decimal(4, 2)
   especie                  String?

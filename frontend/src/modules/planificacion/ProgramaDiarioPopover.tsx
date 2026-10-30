@@ -3,11 +3,13 @@
  * sector, sin salirse de la ventana de caudal del sistema (68-82 L/s). Se
  * abre al hacer clic en el encabezado de un día de la grilla.
  *
- * Los turnos son **fijos** — siempre los 24 de `TURNOS_FIJOS`, en ese orden,
- * todos los días; no se agregan, quitan ni cambian de hora. Lo único que se
- * edita es qué bloque va en cada turno×sector: a mano (arrastrando entre
- * turnos, o eligiendo del combo) o con "planificar automático" (reparte los
- * bloques pendientes que elijas entre los 24 turnos). Si el día no tiene
+ * Son 24 turnos, uno por hora exacta (17:00, 18:00 … 16:00), con a lo más un
+ * bloque por sector en cada uno. La hora de cada turno se puede cambiar
+ * (hace clic en ella) y queda guardada con el día; los turnos se mantienen en
+ * orden de hora. Además se edita qué bloque va en cada turno×sector: a mano
+ * (arrastrando entre turnos, o eligiendo del combo) o con "planificar
+ * automático" (reparte los bloques pendientes que elijas entre los 24
+ * turnos, todos los sectores incluido el Clonal). Si el día no tiene
  * programa guardado, arranca ya relleno con lo que quedó planificado esa
  * semana en la grilla (`bloquesPorSectorDia`). Se guarda aparte del plan
  * semanal — es un documento operativo distinto — y se puede descargar en
@@ -105,7 +107,7 @@ export function ProgramaDiarioPopover({
               Programación diaria
             </div>
             <div style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.muted, marginTop: 1 }}>
-              24 turnos fijos · personal en planta {VENTANA_INICIO}–{VENTANA_FIN} · meta {CAUDAL_MIN_LS}–{CAUDAL_MAX_LS}{" "}
+              24 turnos de una hora · personal en planta {VENTANA_INICIO}–{VENTANA_FIN} · meta {CAUDAL_MIN_LS}–{CAUDAL_MAX_LS}{" "}
               L/s por turno
             </div>
           </div>
@@ -304,7 +306,7 @@ export function ProgramaDiarioPopover({
         <div style={{ flexShrink: 0, padding: "8px 16px 0" }}>
           <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
             <colgroup>
-              <col style={{ width: 60 }} />
+              <col style={{ width: 78 }} />
               {sectoresUsados.map((s) => (
                 <col key={s} />
               ))}
@@ -336,7 +338,7 @@ export function ProgramaDiarioPopover({
           ) : (
             <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }}>
               <colgroup>
-                <col style={{ width: 60 }} />
+                <col style={{ width: 78 }} />
                 {sectoresUsados.map((s) => (
                   <col key={s} />
                 ))}
@@ -348,7 +350,7 @@ export function ProgramaDiarioPopover({
                   const fueraDePlanta = t.horaInicio < VENTANA_INICIO || t.horaInicio > VENTANA_FIN;
                   const dentro = total >= CAUDAL_MIN_LS && total <= CAUDAL_MAX_LS;
                   return (
-                    <tr key={t.orden}>
+                    <tr key={t.horaInicio}>
                       <td
                         style={{
                           ...td,
@@ -359,7 +361,11 @@ export function ProgramaDiarioPopover({
                         }}
                         title={fueraDePlanta ? "fuera del turno de personal en planta — riego automático, sin presencia" : undefined}
                       >
-                        {t.horaInicio}
+                        {soloLectura ? (
+                          t.horaInicio
+                        ) : (
+                          <HoraEditable hora={t.horaInicio} onCambiar={(h) => pd.cambiarHora(t.orden, h)} />
+                        )}
                       </td>
                       {sectoresUsados.map((s) => {
                         const codigo = t.bloques.find((c) => sectorDe(c) === s) ?? null;
@@ -464,6 +470,60 @@ export function ProgramaDiarioPopover({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Hora de un turno, editable en el lugar: se escribe y se aplica al salir del
+ * campo o con Enter (así la fila no salta de lugar mientras se teclea);
+ * Escape la deja como estaba. Si no se puede aplicar (hora repetida), vuelve
+ * a la anterior — el motivo sale en los avisos.
+ */
+function HoraEditable({ hora, onCambiar }: { hora: string; onCambiar: (hora: string) => boolean }) {
+  const [borrador, setBorrador] = useState(hora);
+  useEffect(() => setBorrador(hora), [hora]);
+  const aplicar = () => {
+    if (borrador && borrador !== hora) {
+      if (!onCambiar(borrador)) setBorrador(hora);
+    } else {
+      setBorrador(hora);
+    }
+  };
+  return (
+    <input
+      type="time"
+      value={borrador}
+      aria-label="hora del turno"
+      onChange={(e) => setBorrador(e.target.value)}
+      onBlur={(e) => {
+        e.currentTarget.style.borderColor = "transparent";
+        aplicar();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          setBorrador(hora);
+          e.currentTarget.blur();
+        }
+      }}
+      style={{
+        width: "100%",
+        boxSizing: "border-box",
+        fontFamily: FONT_MONO,
+        fontSize: 11.5,
+        fontWeight: "inherit",
+        color: "inherit",
+        background: "transparent",
+        border: "1px solid transparent",
+        borderRadius: 3,
+        padding: "2px 0",
+      }}
+      onFocus={(e) => (e.currentTarget.style.borderColor = T.line)}
+      onMouseEnter={(e) => (e.currentTarget.style.borderColor = T.line)}
+      onMouseLeave={(e) => {
+        if (document.activeElement !== e.currentTarget) e.currentTarget.style.borderColor = "transparent";
+      }}
+    />
   );
 }
 
@@ -689,7 +749,7 @@ function AutoPopoverDiario({
         </div>
 
         <p style={{ fontFamily: FONT_SANS, fontSize: 10.5, color: T.faint, margin: "0 0 10px" }}>
-          Reparte los bloques elegidos entre los 24 turnos fijos, agrupando por caudal para acercarse a la
+          Reparte los bloques elegidos entre los 24 turnos del día (con sus horas actuales), agrupando por caudal para acercarse a la
           meta sin pasarse. Prioriza {VENTANA_INICIO}–{VENTANA_FIN}, después la tarde; recién si no alcanza
           usa la noche. Reemplaza lo que hubiera asignado.
         </p>

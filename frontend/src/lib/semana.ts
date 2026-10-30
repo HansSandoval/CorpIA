@@ -45,7 +45,7 @@ export function lunesDe(iso: string): string {
  * Fecha de HOY en horario local (Chile) — nunca `toISOString()` (UTC): entre
  * ~20:00 y medianoche local ya es "mañana" en UTC, así que la app mostraría
  * el día siguiente como "hoy" durante la tarde/noche, justo cuando se arma
- * el riego nocturno (turnos desde 17:30).
+ * el riego nocturno (turnos desde las 17:00).
  */
 export function isoHoy(): string {
   const d = new Date();

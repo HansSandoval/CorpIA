@@ -73,7 +73,7 @@ export class FuentePostgres implements FuenteDatos {
           codigo: b.codigo,
           campoId,
           sector: b.sector,
-          orientacion: b.orientacion === "O" ? "O" : "P",
+          orientacion: b.orientacion === "O" ? "O" : b.orientacion === "P" ? "P" : null,
           especie: b.especie ?? "",
           variedad: b.variedad ?? "",
           anioPlantacion: b.anioPlantacion,

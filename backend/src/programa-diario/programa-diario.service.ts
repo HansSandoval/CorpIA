@@ -1,14 +1,15 @@
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { FUENTE_DATOS, type FuenteDatos } from "../datos/fuente-datos";
 import { ProgramaDiarioStore } from "./programa-diario.store";
-import { generarProgramaDiario } from "./programa-diario.logic";
-import { NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "../contracts";
+import { armarTurnos, generarProgramaDiario, horasDelDia } from "./programa-diario.logic";
+import { NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_BASE } from "../contracts";
 import type { ProgramaDiario, ProgramaDiarioAutoRequest, ProgramaDiarioAutoResultado, ProgramaDiarioInput } from "../contracts";
 
 /**
- * Programación diaria: turno por turno (24 turnos FIJOS, ver `TURNOS_FIJOS`),
- * qué bloque abre en cada sector. Ver `programa-diario.logic.ts` (motor del
- * automático) y `ProgramaDiarioStore` (persistencia).
+ * Programación diaria: turno por turno (24 turnos, uno por hora exacta; la
+ * hora de cada uno es editable y se guarda con el día), qué bloque abre en
+ * cada sector. Ver `programa-diario.logic.ts` (motor del automático y reglas
+ * de las horas) y `ProgramaDiarioStore` (persistencia).
  * PLANIFICACION_DISEÑO.md (programa diario).
  */
 @Injectable()
@@ -20,13 +21,14 @@ export class ProgramaDiarioService {
 
   async obtener(campoId: string, fecha: string): Promise<ProgramaDiario> {
     const guardado = await this.store.leer(campoId, fecha);
-    const porHora = new Map((guardado?.turnos ?? []).map((t) => [t.horaInicio, t.bloques]));
+    const guardados = guardado?.turnos ?? [];
+    const bloquesPorOrden = new Map(guardados.map((t) => [t.orden, t.bloques]));
     return {
       fecha,
-      turnos: TURNOS_FIJOS.map((horaInicio, orden) => ({
+      turnos: horasDelDia(guardados).map((horaInicio, orden) => ({
         orden,
         horaInicio,
-        bloques: porHora.get(horaInicio) ?? [],
+        bloques: bloquesPorOrden.get(orden) ?? [],
       })),
       guardado: guardado != null,
       nota: guardado?.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO,
@@ -43,18 +45,24 @@ export class ProgramaDiarioService {
     if (invalidos.length) {
       throw new BadRequestException(`Bloque(s) inválidos para el campo ${campoId}: ${invalidos.join(", ")}`);
     }
-    const porOrden = new Map(input.turnos.map((t) => [t.orden, t.bloques]));
-    const turnos = TURNOS_FIJOS.map((horaInicio, orden) => ({
-      orden,
-      horaInicio,
-      bloques: porOrden.get(orden) ?? [],
-    })).filter((t) => t.bloques.length > 0);
+    // Un turno sin hora en el pedido conserva la que ya tenía ese día.
+    const previo = await this.store.leer(campoId, input.fecha);
+    let armados;
+    try {
+      armados = armarTurnos(horasDelDia(previo?.turnos ?? []), input.turnos);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+    // Se guarda lo que tiene bloques o una hora distinta de la base: así un
+    // día típico sigue siendo de pocas filas y la hora editada de un turno
+    // vacío tampoco se pierde.
+    const turnos = armados.filter((t) => t.bloques.length > 0 || t.horaInicio !== TURNOS_BASE[t.orden]);
     await this.store.guardar(campoId, input.fecha, turnos, input.nota ?? null, input.siVersion);
     return this.obtener(campoId, input.fecha);
   }
 
   async auto(campoId: string, req: ProgramaDiarioAutoRequest): Promise<ProgramaDiarioAutoResultado> {
     const caudalPorBloque = new Map((await this.fuente.bloques(campoId)).map((b) => [b.codigo, b.caudalLs]));
-    return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque);
+    return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque, req.horas ?? TURNOS_BASE);
   }
 }

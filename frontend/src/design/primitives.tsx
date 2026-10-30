@@ -256,8 +256,10 @@ export function Chip({
 
 /** Código de bloque con la orientación (O/P) atenuada, para que la O no se lea 0. */
 export function CodigoBloque({ codigo, size = 12 }: { codigo: string; size?: number }) {
-  const base = codigo.slice(0, -1);
-  const orient = codigo.slice(-1);
+  // Solo los códigos de huerto (6001P, 7502O) llevan orientación al final; "Proyecto(B1)" va entero.
+  const conOrientacion = /\d[OP]$/i.test(codigo);
+  const base = conOrientacion ? codigo.slice(0, -1) : codigo;
+  const orient = conOrientacion ? codigo.slice(-1) : "";
   return (
     <span style={{ fontFamily: FONT_MONO, fontSize: size, fontWeight: 500, letterSpacing: 0.3 }}>
       <span style={{ color: T.ink }}>{base}</span>

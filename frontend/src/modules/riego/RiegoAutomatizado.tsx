@@ -15,7 +15,7 @@ import type { ComparacionCelda, EstadoCumplimiento, IndicadoresCumplimiento, Kpi
 import { useAsync } from "@/lib/useAsync";
 import { num, pct, pctSigno, tonoDe, tonoDesviacion } from "@/lib/formatoResumen";
 import { etiquetaDiaCorta, fechaLarga, isoHoy, mesDeSemana, moverSemana, NOM_MES, primeraSemanaDelMes, semanaDe, type Semana } from "@/lib/semana";
-import { CortesCaudalIcc, HistorialIcc, useCargaIcc } from "./InformeIcc";
+import { ControlHeladas, CortesCaudalIcc, HistorialIcc, useCargaIcc } from "./InformeIcc";
 import { regoSinPlan, sinPlanificarDe } from "@/lib/sinPlanificar";
 
 const MARGEN_PCT = Math.round(MARGEN_CUMPLIMIENTO * 100);
@@ -343,6 +343,7 @@ export function RiegoAutomatizado() {
             </Section>
 
             <CortesCaudalIcc campoId={campoId} semana={semana} carga={carga} />
+            <ControlHeladas campoId={campoId} semana={semana} carga={carga} />
           </div>
         )}
 

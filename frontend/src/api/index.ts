@@ -26,6 +26,7 @@ import type {
   ComparacionRiego,
   ResultadoCargaIcc,
   RiegoIccDia,
+  ControlHeladas,
   EnviarResumenInput,
   EnviarResumenResultado,
   ResumenEjecutivo,
@@ -131,6 +132,12 @@ export const api = {
     return USE_MOCK
       ? demora(mock.mockRiegoIccDias(campoId, desde, hasta))
       : http(`/campos/${campoId}/riego/icc/dias`, { desde, hasta });
+  },
+  /** Control de heladas: activaciones del rango (programas con "HELADA" en el nombre). */
+  heladasIcc(campoId: string, desde: string, hasta: string): Promise<ControlHeladas> {
+    return USE_MOCK
+      ? demora(mock.mockHeladasIcc(desde, hasta))
+      : http(`/campos/${campoId}/riego/icc/heladas`, { desde, hasta });
   },
   /** Resumen ejecutivo por secciones (riego, clima…). Sin `lunes`, la semana del último día cerrado. */
   resumenEjecutivo(campoId: string, lunes?: string): Promise<ResumenEjecutivo> {

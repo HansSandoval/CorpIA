@@ -17,6 +17,7 @@ import type {
   RiegoLargoBloque,
   SemanaDatos,
 } from "../contracts";
+import { zonaDe } from "../contracts";
 import { diasEntre, diasSemana, hoyLocal, lunesDe, sumarDias } from "../lib/fecha";
 
 export const CICLO_LARGO = 15;
@@ -207,7 +208,7 @@ export function resumen(p: {
   const etoMes = p.eto.meses.find((e) => e.mesNum === mNum)?.promedio ?? null;
 
   const delMes = new Map(p.mensual.filter((r) => r.anioMes === mes).map((r) => [r.bloqueId, r]));
-  const plantillaDe = (b: Bloque) => p.plantillas.find((pl) => pl.id === (b.orientacion === "O" ? "ORIENTE" : "PONIENTE"));
+  const plantillaDe = (b: Bloque) => p.plantillas.find((pl) => pl.id === zonaDe(b));
 
   const reposicionPorBloque = p.bloques.map((b) => {
     const reg = delMes.get(b.id);
@@ -223,6 +224,8 @@ export function resumen(p: {
     };
   });
   const conRiego = reposicionPorBloque.filter((r) => r.horas > 0);
+  // El promedio de reposición solo cuenta bloques con meta: un bloque sin plantilla (Clonal) no tiene 0 %, no tiene meta.
+  const conMeta = conRiego.filter((r) => r.mmMeta > 0);
 
   const acum = new Map<string, { horas: number; mm: number }>();
   for (const r of p.mensual) {
@@ -254,7 +257,7 @@ export function resumen(p: {
   return {
     campoId: p.campoId,
     anioMes: mes,
-    reposicionMes: conRiego.length ? Math.round(conRiego.reduce((a, r) => a + r.reposicionPct, 0) / conRiego.length) : null,
+    reposicionMes: conMeta.length ? Math.round(conMeta.reduce((a, r) => a + r.reposicionPct, 0) / conMeta.length) : null,
     bloquesConRiego: conRiego.length,
     bloquesTotal: p.bloques.length,
     demandaMes: etoMes != null ? Math.round(etoMes) : null,

@@ -58,6 +58,12 @@ export class InformeIccController {
     return this.informes.deshacer(campoId, cargaId);
   }
 
+  /** Control de heladas: activaciones del rango (programas con "HELADA" en el nombre). */
+  @Get("heladas")
+  heladas(@Param("campoId") campoId: string, @Query() query: RangoFechasQueryDto) {
+    return this.informes.heladas(campoId, query.desde, query.hasta);
+  }
+
   /** Detalle por bloque y día (horas por reloj y por contador, cortes, caudal). */
   @Get("dias")
   dias(@Param("campoId") campoId: string, @Query() query: RangoFechasQueryDto) {

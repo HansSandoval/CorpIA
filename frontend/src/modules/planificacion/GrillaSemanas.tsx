@@ -191,6 +191,11 @@ export function GrillaSemanas({
   const alertaBloque = useMemo(() => {
     const out = new Map<string, "bajo" | "sobre" | null>();
     for (const b of bloques) {
+      // Sin mm por riego (bloque sin horas normales) el % no significa nada: no se alerta.
+      if (b.mmPorRiego <= 0) {
+        out.set(b.id, null);
+        continue;
+      }
       const reps = semanas
         .map((s) => filasPorSemana[s.lunes]?.get(b.id))
         .filter((f): f is NonNullable<typeof f> => !!f && f.mmRecuperados > 0)
@@ -255,7 +260,7 @@ export function GrillaSemanas({
   );
   const sectoresVista = useMemo(() => {
     if (!filtro) return sectores;
-    if (/^\d/.test(filtro)) return sectores.filter((g) => g.sector === filtro);
+    if (SECTORES.includes(filtro)) return sectores.filter((g) => g.sector === filtro);
     return sectores
       .map((g) => ({
         sector: g.sector,
@@ -873,7 +878,7 @@ export function GrillaSemanas({
                                     whiteSpace: "nowrap",
                                   }}
                                 >
-                                  {fila && fila.mmRecuperados > 0 ? (
+                                  {fila && fila.mmPorRiego > 0 && fila.mmRecuperados > 0 ? (
                                     <CeldaReposicion
                                       pct={fila.reposicionPct}
                                       dias={fila.diasRegados}

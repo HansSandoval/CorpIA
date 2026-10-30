@@ -1,10 +1,10 @@
 /**
- * Estado de la programación diaria de un día concreto. Los turnos son
- * **fijos** — siempre los 24 de `TURNOS_FIJOS`, en ese orden; no se agregan,
- * quitan ni cambian de hora. Lo único que edita el operario es qué bloque va
- * en cada turno×sector (a mano, o con el automático). Ver
- * PLANIFICACION_DISEÑO.md (programa diario) y `@/lib/programaDiario` (motor
- * puro del automático).
+ * Estado de la programación diaria de un día concreto. Son siempre 24 turnos,
+ * uno por hora exacta (`TURNOS_BASE`); no se agregan ni quitan, pero la hora
+ * de cada uno se puede cambiar (`cambiarHora`) y se guarda con el día. El
+ * operario edita además qué bloque va en cada turno×sector (a mano, o con el
+ * automático). Ver PLANIFICACION_DISEÑO.md (programa diario) y
+ * `@/lib/programaDiario` (motor puro del automático y reglas de las horas).
  *
  * Si el día no tiene programa guardado todavía, se parte de lo que ya quedó
  * planificado esa semana en la grilla (mismos bloques del día, repartidos en
@@ -15,7 +15,8 @@
  * semana. `onMoverEntreDias` refleja el traspaso en la planilla semanal.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_FIJOS } from "@/api";
+import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_BASE } from "@/api";
+import { ordenarPorHora } from "@/lib/programaDiario";
 import { useAsync } from "@/lib/useAsync";
 import { useCampo } from "@/context/CampoProvider";
 
@@ -26,7 +27,7 @@ export interface TurnoEditor {
 }
 
 const turnosVacios = (): TurnoEditor[] =>
-  TURNOS_FIJOS.map((horaInicio, orden) => ({ orden, horaInicio, bloques: [] }));
+  TURNOS_BASE.map((horaInicio, orden) => ({ orden, horaInicio, bloques: [] }));
 
 export function useProgramaDiario(
   campoId: string,
@@ -47,6 +48,9 @@ export function useProgramaDiario(
   const [guardando, setGuardando] = useState(false);
   const [generando, setGenerando] = useState(false);
   const [guardadoOk, setGuardadoOk] = useState<boolean | null>(null);
+  // Horas vigentes de los turnos, para pedir el automático y para rotular avisos.
+  const turnosRef = useRef(turnos);
+  turnosRef.current = turnos;
 
   // Últimas props recibidas, leídas solo cuando hace falta (al cargar el día,
   // o al mover hacia otro) — así un cambio del plan semanal en segundo plano
@@ -67,10 +71,11 @@ export function useProgramaDiario(
       return;
     }
     setGenerando(true);
+    const horas = q.data.turnos.map((t) => t.horaInicio);
     api
-      .programaDiarioAuto(campoId, { fecha, bloquesPorSector: inicial })
+      .programaDiarioAuto(campoId, { fecha, bloquesPorSector: inicial, horas })
       .then((res) => {
-        setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: TURNOS_FIJOS[t.orden] })));
+        setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: horas[t.orden] })));
         setAvisos(res.avisos);
       })
       .catch(() => setTurnos(q.data!.turnos))
@@ -143,23 +148,51 @@ export function useProgramaDiario(
         if (!destino.guardado) {
           const inicialDestino = bloquesPorSectorFechaRef.current?.(fechaDestino);
           if (inicialDestino && Object.keys(inicialDestino).length > 0) {
-            const auto = await api.programaDiarioAuto(campoId, { fecha: fechaDestino, bloquesPorSector: inicialDestino });
-            turnosBase = auto.turnos.map((t) => ({ orden: t.orden, horaInicio: TURNOS_FIJOS[t.orden], bloques: t.bloques }));
+            const horas = destino.turnos.map((t) => t.horaInicio);
+            const auto = await api.programaDiarioAuto(campoId, { fecha: fechaDestino, bloquesPorSector: inicialDestino, horas });
+            turnosBase = auto.turnos.map((t) => ({ orden: t.orden, horaInicio: horas[t.orden], bloques: t.bloques }));
           }
         }
         const turnosDestino = turnosBase.map((t) =>
           t.orden === deOrden
-            ? { orden: t.orden, bloques: [...t.bloques.filter((c) => sectorDe(c) !== sector), codigo] }
-            : { orden: t.orden, bloques: t.bloques },
+            ? { orden: t.orden, horaInicio: t.horaInicio, bloques: [...t.bloques.filter((c) => sectorDe(c) !== sector), codigo] }
+            : { orden: t.orden, horaInicio: t.horaInicio, bloques: t.bloques },
         );
         await api.guardarProgramaDiario(campoId, { fecha: fechaDestino, turnos: turnosDestino });
         onMoverEntreDiasRef.current?.(codigo, fecha, fechaDestino);
-        setAvisos((a) => [...a, `${codigo} movido a ${fechaDestino}, mismo turno (${TURNOS_FIJOS[deOrden]}).`]);
+        const hora = turnosBase.find((t) => t.orden === deOrden)?.horaInicio ?? "";
+        setAvisos((a) => [...a, `${codigo} movido a ${fechaDestino}, mismo turno (${hora}).`]);
       } catch {
         setAvisos((a) => [...a, `No se pudo mover ${codigo} a ${fechaDestino} — reintenta.`]);
       }
     },
     [campoId, fecha, soloLectura],
+  );
+
+  /**
+   * Cambia la hora de un turno ("HH:MM"). Los turnos quedan siempre en orden de
+   * hora (con sus bloques), y dos turnos no pueden tener la misma hora.
+   * Devuelve si se aplicó.
+   */
+  const cambiarHora = useCallback(
+    (orden: number, hora: string): boolean => {
+      if (soloLectura) return false;
+      const actual = turnosRef.current;
+      const turno = actual.find((t) => t.orden === orden);
+      if (!turno || turno.horaInicio === hora) return false;
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
+        setAvisos((a) => [...a, `"${hora}" no es una hora válida (HH:MM).`]);
+        return false;
+      }
+      if (actual.some((t) => t.horaInicio === hora)) {
+        setAvisos((a) => [...a, `Ya hay un turno a las ${hora} — cada turno necesita su propia hora.`]);
+        return false;
+      }
+      setTurnos(ordenarPorHora(actual.map((t) => (t.orden === orden ? { ...t, horaInicio: hora } : t))));
+      setGuardadoOk(null);
+      return true;
+    },
+    [soloLectura],
   );
 
   const guardar = useCallback(async () => {
@@ -168,7 +201,7 @@ export function useProgramaDiario(
     try {
       const res = await api.guardarProgramaDiario(campoId, {
         fecha,
-        turnos: turnos.map(({ orden, bloques }) => ({ orden, bloques })),
+        turnos: turnos.map(({ orden, horaInicio, bloques }) => ({ orden, horaInicio, bloques })),
         nota,
       });
       setTurnos(res.turnos);
@@ -185,8 +218,9 @@ export function useProgramaDiario(
     async (bloquesPorSector: Record<string, string[]>) => {
       setGenerando(true);
       try {
-        const res = await api.programaDiarioAuto(campoId, { fecha, bloquesPorSector });
-        setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: TURNOS_FIJOS[t.orden] })));
+        const horas = turnosRef.current.map((t) => t.horaInicio);
+        const res = await api.programaDiarioAuto(campoId, { fecha, bloquesPorSector, horas });
+        setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: horas[t.orden] })));
         setAvisos(res.avisos);
         setGuardadoOk(null);
       } catch {
@@ -213,6 +247,7 @@ export function useProgramaDiario(
     quitarBloque,
     moverBloque,
     moverAOtroDia,
+    cambiarHora,
     guardar,
     generarAuto,
   };

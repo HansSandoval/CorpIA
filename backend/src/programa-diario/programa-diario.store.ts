@@ -1,8 +1,9 @@
 /**
  * Persistencia de la programación diaria. Mismo patrón que `PlanStore`:
  * Postgres (Prisma) si hay conexión — `programa_diario` + `programa_diario_turno`
- * + `programa_diario_bloque` (normalizada: solo turnos/asignaciones con
- * contenido, así un día típico son ~10-20 filas y la tabla no crece pesada) —
+ * + `programa_diario_bloque` (normalizada: solo los turnos que el servicio
+ * entrega — con bloques o con la hora cambiada —, así un día típico son
+ * ~10-20 filas y la tabla no crece pesada) —
  * si no, JSON bajo `backend/.data/programa-diario/` (Fase 1 sin base).
  */
 import { ConflictException, Injectable, Logger } from "@nestjs/common";
@@ -151,7 +152,6 @@ export class ProgramaDiarioStore {
     await this.prisma.$transaction(async (tx) => {
       await tx.programaDiarioTurno.deleteMany({ where: { programaId: prog.id } });
       for (const t of turnos) {
-        if (!t.bloques.length) continue;
         const turno = await tx.programaDiarioTurno.create({
           data: { programaId: prog.id, orden: t.orden, horaInicio: t.horaInicio },
         });
