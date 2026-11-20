@@ -24,3 +24,6 @@ backups/
 
 # demo publica (registros, link y PIDs de scripts/demo-publica.ps1)
 .demo/
+
+# grafo del código (graphify): se regenera con `graphify update .`
+graphify-out/

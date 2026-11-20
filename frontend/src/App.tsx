@@ -8,7 +8,11 @@ import { Resumen } from "@/modules/resumen/Resumen";
 import { Planificacion } from "@/modules/planificacion/Planificacion";
 import { RiegoAutomatizado } from "@/modules/riego/RiegoAutomatizado";
 import { EstacionClimatica } from "@/modules/clima/EstacionClimatica";
+import { Fertilizacion } from "@/modules/fertilizacion/Fertilizacion";
 import { Usuarios } from "@/modules/usuarios/Usuarios";
+import { AyudaProvider } from "@/context/ayuda";
+import { Recorrido } from "@/design/Recorrido";
+import { PASOS_AYUDA } from "@/lib/ayuda";
 import { CambioObligatorio, Cargando, Login, Restablecer, ServicioCaido } from "@/modules/auth/PantallasAuth";
 
 function Contenido({ modulo }: { modulo: ModuloId }) {
@@ -24,6 +28,8 @@ function Contenido({ modulo }: { modulo: ModuloId }) {
       return <Planificacion key={campoId} />;
     case "riego":
       return <RiegoAutomatizado key={campoId} />;
+    case "fertilizacion":
+      return <Fertilizacion key={campoId} />;
     case "clima":
       return <EstacionClimatica key={campoId} />;
   }
@@ -35,10 +41,13 @@ export function Layout() {
   return (
     // Las animaciones (`m.*`) necesitan este proveedor: sin él se quedan en su estado inicial (invisibles).
     <LazyMotion features={domAnimation}>
-      <div className="app-marco">
-        <Sidebar activo={modulo} onNavegar={setModulo} />
-        <Contenido modulo={modulo} />
-      </div>
+      <AyudaProvider>
+        <div className="app-marco">
+          <Sidebar activo={modulo} onNavegar={setModulo} />
+          <Contenido modulo={modulo} />
+        </div>
+        <Recorrido key={modulo} seccion={modulo} pasos={PASOS_AYUDA[modulo]} />
+      </AyudaProvider>
     </LazyMotion>
   );
 }

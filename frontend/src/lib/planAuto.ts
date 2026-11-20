@@ -17,7 +17,7 @@
  * (u cerrados) esa semana el riego se queda en el fin de semana — ahí sí
  * es estrictamente necesario, no queda otro día disponible.
  */
-import type { AutoPlanResultado, ModoAuto, OrigenCelda } from "@/api";
+import type { AutoPlanResultado, ModoAuto, OrigenCelda } from "@/api/types";
 
 export interface BloqueAuto {
   id: string;

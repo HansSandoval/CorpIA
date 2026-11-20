@@ -1,19 +1,21 @@
 import { useEffect, useState } from "react";
-import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LogOut, Menu, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LifeBuoy, LogOut, Menu, Sprout, Users, X, type LucideIcon } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, VELO } from "@/design/tokens";
 import { useCampo } from "@/context/CampoProvider";
 import { useAuth } from "@/context/AuthProvider";
+import { useAyuda } from "@/context/ayuda";
 import { ROL_ETIQUETA } from "@/api";
 import { CambiarPasswordModal } from "@/modules/auth/PantallasAuth";
 import { LOGO_SRC } from "@/lib/logo";
 import { useEsMovil } from "@/lib/usePantalla";
 
-export type ModuloId = "resumen" | "planificacion" | "riego" | "clima" | "usuarios";
+export type ModuloId = "resumen" | "planificacion" | "riego" | "fertilizacion" | "clima" | "usuarios";
 
 export const NAV: { id: ModuloId; label: string; icon: LucideIcon }[] = [
   { id: "resumen", label: "Resumen", icon: LayoutGrid },
   { id: "planificacion", label: "Planificación", icon: CalendarRange },
   { id: "riego", label: "Riego automatizado", icon: Gauge },
+  { id: "fertilizacion", label: "Fertilización", icon: Sprout },
   { id: "clima", label: "Estación climática", icon: CloudSun },
 ];
 
@@ -21,6 +23,7 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
   const { campos, campoId, setCampoId } = useCampo();
   const { usuario, salir } = useAuth();
   const [cambiarClave, setCambiarClave] = useState(false);
+  const ayuda = useAyuda();
   const nav = usuario?.rol === "admin" ? [...NAV, { id: "usuarios" as const, label: "Usuarios", icon: Users }] : NAV;
 
   // En teléfono el menú es un cajón que se abre desde la barra superior.
@@ -79,6 +82,7 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
 
       <div style={{ height: 1, background: T.lineSoft, margin: "0 10px 6px" }} />
 
+      <div data-ayuda="menu" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
       {nav.map((n) => {
         const Icon = n.icon;
         const active = activo === n.id;
@@ -113,8 +117,61 @@ export function Sidebar({ activo, onNavegar }: { activo: ModuloId; onNavegar: (i
           </button>
         );
       })}
+      </div>
 
-      <div style={{ marginTop: "auto", borderTop: `1px solid ${T.lineSoft}`, padding: "12px 10px 0" }}>
+      <div style={{ marginTop: "auto", padding: "0 10px 10px" }}>
+        <button
+          onClick={() => {
+            ayuda.alternar();
+            setAbierto(false);
+          }}
+          aria-pressed={ayuda.activa}
+          style={{
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontFamily: FONT_SANS,
+            fontSize: esMovil ? 14 : 12.5,
+            color: ayuda.activa ? T.crop : T.inkSoft,
+            background: ayuda.activa ? T.cropSoft : "transparent",
+            border: `1px solid ${ayuda.activa ? T.crop : T.line}`,
+            borderRadius: 4,
+            padding: esMovil ? "10px 11px" : "7px 10px",
+            cursor: "pointer",
+          }}
+        >
+          <LifeBuoy size={esMovil ? 16 : 14} />
+          modo ayuda
+          <span
+            aria-hidden
+            style={{
+              marginLeft: "auto",
+              width: 26,
+              height: 14,
+              borderRadius: 999,
+              background: ayuda.activa ? T.crop : T.line,
+              position: "relative",
+              transition: "background 0.15s",
+            }}
+          >
+            <span
+              style={{
+                position: "absolute",
+                top: 2,
+                left: ayuda.activa ? 14 : 2,
+                width: 10,
+                height: 10,
+                borderRadius: "50%",
+                background: "#fff",
+                transition: "left 0.15s",
+              }}
+            />
+          </span>
+        </button>
+      </div>
+
+      <div style={{ borderTop: `1px solid ${T.lineSoft}`, padding: "12px 10px 0" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <div
             aria-hidden

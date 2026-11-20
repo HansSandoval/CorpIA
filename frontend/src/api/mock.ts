@@ -13,15 +13,18 @@ import { construirSeccionRiego } from "@/lib/seccionRiego";
 import { construirSeccionClima } from "@/lib/seccionClima";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
 import { armarTurnos, generarProgramaDiario, horasDelDia } from "@/lib/programaDiario";
+import { PRODUCTOS_FERT } from "@/lib/fertilizacion";
 import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_BASE, zonaDe } from "./types";
 import {
   guardarAyuda,
   guardarEto,
+  guardarFert,
   guardarPlan,
   guardarProgramaDiario,
   guardarRiegoLargo,
   leerAyuda,
   leerEto,
+  leerFert,
   leerPlan,
   leerProgramaDiario,
   leerRiegoLargo,
@@ -59,6 +62,13 @@ import type {
   EnviarResumenResultado,
   ResumenEjecutivo,
   SemanaCumplimiento,
+  FertAjustesInput,
+  ResultadoImportacionFert,
+  FertAplicacion,
+  FertAplicacionInput,
+  FertProgramaInput,
+  FertSector,
+  Fertilizacion,
 } from "./types";
 import { MARGEN_CUMPLIMIENTO } from "./types";
 
@@ -917,4 +927,135 @@ export function mockRiegoIccDias(campoId: string, desde: string, hasta: string):
     }
   }
   return filas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.bloqueId.localeCompare(b.bloqueId));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fertilización — solo banco de pruebas. La base es lo importado del libro
+// «Programa fertilización 2026-2027» (`data/fertilizacion.json`: programa, BD
+// y las aplicaciones con real); encima va lo que se edita acá, que queda en el
+// navegador. El JSON se baja recién al abrir la sección.
+// ─────────────────────────────────────────────────────────────────────────────
+interface FertLibro {
+  temporada: string;
+  meses: string[];
+  programa: Fertilizacion["programa"];
+  libro: Fertilizacion["libro"];
+  cuentasHoja: Fertilizacion["cuentasHoja"];
+  icc: Fertilizacion["icc"];
+  aplicaciones: { id: string; b: string; p: string; m: string; f: string | null; r: number; q: string | null; icc: boolean | null; texto?: string; fechaTexto?: string }[];
+}
+
+let fertLibro: Promise<FertLibro> | null = null;
+const cargarFertLibro = () => (fertLibro ??= import("@/data/fertilizacion.json").then((m) => m.default as unknown as FertLibro));
+
+/** Id estable de un aplicador que venía escrito en el libro. */
+const idAplicadorLibro = (nombre: string) => `libro-${nombre.toLowerCase()}`;
+
+export async function mockFertilizacion(campoId = CAMPO_ID): Promise<Fertilizacion> {
+  const base = await cargarFertLibro();
+  const propio = leerFert(campoId);
+  const programa = structuredClone(base.programa);
+  for (const [sector, meses] of Object.entries(propio.programa) as [FertSector, Record<string, Record<string, number | null>>][]) {
+    for (const [mes, dosis] of Object.entries(meses)) {
+      for (const [productoId, valor] of Object.entries(dosis)) {
+        const delMes = (programa[sector][mes] ??= {});
+        if (valor == null || valor <= 0) delete delMes[productoId];
+        else delMes[productoId] = valor;
+      }
+    }
+  }
+  const nombresLibro = [...new Set(base.aplicaciones.map((a) => a.q).filter((q): q is string => !!q))];
+  const libro: Fertilizacion["libro"] = {};
+  for (const [id, l] of Object.entries(base.libro)) {
+    libro[id] = { ...l, cuenta: propio.cuentas && id in propio.cuentas ? propio.cuentas[id] : l.cuenta };
+  }
+  return {
+    temporada: base.temporada,
+    meses: base.meses,
+    productos: propio.productos ?? PRODUCTOS_FERT,
+    aplicadores: propio.aplicadores ?? nombresLibro.map((nombre) => ({ id: idAplicadorLibro(nombre), nombre, activo: true })),
+    programa,
+    libro,
+    cuentasHoja: base.cuentasHoja,
+    icc: base.icc,
+    aplicaciones: [
+      ...base.aplicaciones.map((a): FertAplicacion => ({
+        id: a.id,
+        bloqueId: a.b,
+        productoId: a.p,
+        mes: a.m,
+        fecha: a.f,
+        dosis: null,
+        real: a.r,
+        aplicadorId: a.q ? idAplicadorLibro(a.q) : null,
+        origen: "libro",
+        riegoIcc: a.icc,
+        ...(a.texto || a.fechaTexto ? { textoLibro: a.texto ?? a.fechaTexto } : {}),
+      })),
+      ...propio.aplicaciones,
+    ],
+  };
+}
+
+/**
+ * Pone productos en el riego de sus bloques (o cambia su dosis, su real o quién aplicó).
+ * Una por bloque, producto y día. Todo en una sola escritura.
+ */
+export async function mockGuardarAplicacionesFert(campoId = CAMPO_ID, inputs: FertAplicacionInput[]): Promise<Fertilizacion> {
+  const propio = leerFert(campoId);
+  const porId = new Map(propio.aplicaciones.map((a) => [a.id, a]));
+  for (const input of inputs) {
+    const id = `app-${input.fecha}-${input.bloqueId}-${input.productoId}`;
+    porId.set(id, {
+      id,
+      bloqueId: input.bloqueId,
+      productoId: input.productoId,
+      mes: input.fecha.slice(0, 7),
+      fecha: input.fecha,
+      dosis: input.dosis,
+      real: input.real,
+      aplicadorId: input.real == null ? null : input.aplicadorId,
+      origen: "app",
+      riegoIcc: null,
+    });
+  }
+  guardarFert(campoId, { ...propio, aplicaciones: [...porId.values()] });
+  return mockFertilizacion(campoId);
+}
+
+export async function mockQuitarAplicacionFert(campoId = CAMPO_ID, id: string): Promise<Fertilizacion> {
+  const propio = leerFert(campoId);
+  guardarFert(campoId, { ...propio, aplicaciones: propio.aplicaciones.filter((a) => a.id !== id) });
+  return mockFertilizacion(campoId);
+}
+
+export async function mockGuardarProgramaFert(campoId = CAMPO_ID, input: FertProgramaInput): Promise<Fertilizacion> {
+  const propio = leerFert(campoId);
+  const delSector = (propio.programa[input.sector] ??= {});
+  delSector[input.mes] = { ...delSector[input.mes], [input.productoId]: input.dosis };
+  guardarFert(campoId, propio);
+  return mockFertilizacion(campoId);
+}
+
+export async function mockGuardarAjustesFert(campoId = CAMPO_ID, input: FertAjustesInput): Promise<Fertilizacion> {
+  const propio = leerFert(campoId);
+  if ("aplicadores" in input) propio.aplicadores = input.aplicadores;
+  else if ("productos" in input) propio.productos = input.productos;
+  else propio.cuentas = { ...propio.cuentas, ...input.cuentas };
+  guardarFert(campoId, propio);
+  return mockFertilizacion(campoId);
+}
+
+/** En el banco de pruebas el libro ya viene cargado (`data/fertilizacion.json`): importar solo informa lo que hay. */
+export async function mockImportarLibroFert(campoId = CAMPO_ID): Promise<ResultadoImportacionFert> {
+  const datos = await mockFertilizacion(campoId);
+  const dosis = Object.values(datos.programa).reduce((a, meses) => a + Object.values(meses).reduce((b, p) => b + Object.keys(p).length, 0), 0);
+  return {
+    aplicaciones: datos.aplicaciones.filter((a) => a.origen === "libro").length,
+    dosis,
+    productos: 0,
+    aplicadores: 0,
+    sinBloque: [],
+    datos,
+  };
 }

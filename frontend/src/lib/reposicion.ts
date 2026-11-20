@@ -21,7 +21,7 @@
  * `FilaSemana` como referencia (lo usa el plan automático para decidir cuántos
  * días de riego estándar asignar), pero ya no determina `mmRiego`.
  */
-import type { Bloque } from "@/api";
+import type { Bloque } from "@/api/types";
 
 export interface FilaSemana {
   bloqueId: string;

@@ -1,0 +1,23 @@
+# Lo que graphify no debe leer: dependencias, compilados, datos y respaldos.
+node_modules/
+dist/
+build/
+coverage/
+.data/
+backups/
+referencia/
+graphify-out/
+*.dump
+*.sql.gz
+.env
+.env.*
+*.xls
+*.xlsx
+*.docx
+*.pdf
+frontend/src/data/*.json
+backend/prisma/seed-data.json
+backend/test/fixtures/
+*.png
+*.svg
+CLAUDE.md

@@ -24,7 +24,7 @@
  * Port de `backend/src/programa-diario/programa-diario.logic.ts` — misma
  * lógica, duplicación deliberada (como `plan-auto.logic.ts` / `planAuto.ts`).
  */
-import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, HORA_TARDE_FIN, INICIO_JORNADA, TURNOS_BASE, VENTANA_FIN, VENTANA_INICIO } from "@/api";
+import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, HORA_TARDE_FIN, INICIO_JORNADA, TURNOS_BASE, VENTANA_FIN, VENTANA_INICIO } from "@/api/types";
 
 export interface TurnoGenerado {
   orden: number;

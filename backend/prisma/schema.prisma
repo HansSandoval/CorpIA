@@ -70,6 +70,10 @@ model Campo {
   cargasIcc           IccCarga[]
   eventosIcc          IccEvento[]
   ciclosIcc           IccCiclo[]
+  fertProductos       FertProducto[]
+  fertAplicadores     FertAplicador[]
+  fertPrograma        FertPrograma[]
+  fertAplicaciones    FertAplicacion[]
 
   @@map("campos")
 }
@@ -104,6 +108,7 @@ model Usuario {
   tokensRecuperacion TokenRecuperacion[]
   auditoria          Auditoria[]
   cargasIcc          IccCarga[]
+  fertAplicaciones   FertAplicacion[]
 
   @@index([rol, activo])
   @@map("usuarios")
@@ -255,6 +260,8 @@ model Bloque {
   programaDiarioBloques ProgramaDiarioBloque[]
   ciclosIcc             IccCiclo[]
   riegoIccDias          IccRiegoDia[]
+  fertBloque            FertBloque?
+  fertAplicaciones      FertAplicacion[]
 
   @@unique([campoId, codigo])
   @@index([campoId])
@@ -636,4 +643,129 @@ model IccRiegoDia {
   @@id([bloqueId, fecha])
   @@index([fecha])
   @@map("icc_riego_dia")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fertilización (fertirriego). Ver `src/fertilizacion/` y docs/FERTILIZACION-DISEÑO.md.
+// Regla base: una aplicación va siempre en un riego del bloque (bloque × día).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Producto que se aplica por el riego, con las reglas del programa como datos.
+model FertProducto {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId        String   @map("campo_id") @db.Uuid
+  nombre         String   @db.VarChar(80)
+  /// Clave en el libro de origen (sulfato, potasio…): volver a importar el libro no duplica el producto.
+  clave          String?  @db.VarChar(30)
+  /// Unidad en que se aplica y se registra: kg | L.
+  unidad         String   @db.VarChar(2)
+  /// Unidad de la dosis del programa: kg/ha | L/ha | cc/ha.
+  unidadPrograma String   @map("unidad_programa") @db.VarChar(6)
+  /// kg por litro; solo si la dosis y la aplicación van en unidades distintas.
+  densidad       Decimal? @db.Decimal(6, 3)
+  sacoKg         Decimal? @map("saco_kg") @db.Decimal(6, 2)
+  /// Lo mínimo que se mide en terreno, en `unidad`.
+  paso           Decimal  @default(1) @db.Decimal(6, 3)
+  /// Tope por riego, kg/ha por mm de riego (nitrato de potasio).
+  topeKgHaMm     Decimal? @map("tope_kg_ha_mm") @db.Decimal(6, 3)
+  /// En cuántos riegos se reparte la dosis del mes.
+  riegos         Int      @default(1) @db.SmallInt
+  estanqueAparte Boolean  @default(false) @map("estanque_aparte")
+  /// Por `unidad`; todavía no se usa.
+  precio         Decimal? @db.Decimal(12, 2)
+  /// false = eliminado de la lista; lo ya aplicado conserva el nombre.
+  activo         Boolean  @default(true)
+  orden          Int      @default(0) @db.SmallInt
+  creadoEn       DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campo        Campo            @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  programa     FertPrograma[]
+  aplicaciones FertAplicacion[]
+
+  @@unique([campoId, clave])
+  @@map("fert_producto")
+}
+
+/// Persona que aplica en la caseta. Es externa: no es usuario de la app.
+model FertAplicador {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId  String   @map("campo_id") @db.Uuid
+  nombre   String   @db.VarChar(80)
+  activo   Boolean  @default(true)
+  creadoEn DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campo        Campo            @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  aplicaciones FertAplicacion[]
+
+  @@index([campoId])
+  @@map("fert_aplicador")
+}
+
+/// Programa de la asesoría: dosis por hectárea de un producto en un mes, por sector (adulto | clonal).
+model FertPrograma {
+  campoId    String   @map("campo_id") @db.Uuid
+  sector     String   @db.VarChar(10)
+  /// Primer día del mes.
+  mes        DateTime @db.Date
+  productoId String   @map("producto_id") @db.Uuid
+  dosis      Decimal  @db.Decimal(10, 3)
+
+  campo    Campo        @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  producto FertProducto @relation(fields: [productoId], references: [id], onDelete: Cascade)
+
+  @@id([campoId, sector, mes, productoId])
+  @@index([productoId])
+  @@map("fert_programa")
+}
+
+/// Datos de fertilización de un bloque: su cuenta contable (editable) y lo que
+/// decía el libro de origen, para avisar cuando no calza con la app.
+model FertBloque {
+  bloqueId   String   @id @map("bloque_id") @db.Uuid
+  cuenta     Int?
+  haLibro    Decimal? @map("ha_libro") @db.Decimal(6, 2)
+  mmLibro    Decimal? @map("mm_libro") @db.Decimal(6, 3)
+  /// Cuenta que traían las hojas de producto del libro cuando no era la de su hoja BD.
+  cuentaHoja Int?     @map("cuenta_hoja")
+
+  bloque Bloque @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+
+  @@map("fert_bloque")
+}
+
+/// Un producto en el riego de un bloque: en la orden (`cantidad_real` NULL) o ya aplicado.
+/// Las de origen `app` son una por bloque, producto y día (índice único parcial en la migración).
+model FertAplicacion {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId       String    @map("campo_id") @db.Uuid
+  bloqueId      String    @map("bloque_id") @db.Uuid
+  productoId    String    @map("producto_id") @db.Uuid
+  /// Mes del programa al que se carga (primer día del mes).
+  mes           DateTime  @db.Date
+  /// Día del riego en que va; NULL si el libro no traía una fecha legible.
+  fecha         DateTime? @db.Date
+  dosis         Decimal?  @db.Decimal(10, 3)
+  cantidadReal  Decimal?  @map("cantidad_real") @db.Decimal(10, 3)
+  aplicadorId   String?   @map("aplicador_id") @db.Uuid
+  /// libro | app
+  origen        String    @db.VarChar(6)
+  /// Lo que estaba escrito en el libro cuando no era un número o una fecha.
+  textoLibro    String?   @map("texto_libro")
+  /// Quién lo registró en la app.
+  usuarioId     String?   @map("usuario_id") @db.Uuid
+  creadoEn      DateTime  @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn DateTime  @default(now()) @map("actualizado_en") @db.Timestamptz(6)
+
+  campo     Campo          @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  bloque    Bloque         @relation(fields: [bloqueId], references: [id], onDelete: Cascade)
+  producto  FertProducto   @relation(fields: [productoId], references: [id], onDelete: Restrict)
+  aplicador FertAplicador? @relation(fields: [aplicadorId], references: [id], onDelete: SetNull)
+  usuario   Usuario?       @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+
+  @@index([campoId, mes])
+  @@index([bloqueId, fecha])
+  @@index([productoId])
+  @@index([aplicadorId])
+  @@index([usuarioId])
+  @@map("fert_aplicacion")
 }

@@ -672,3 +672,113 @@ export interface RiegoIccDia {
   fin: string | null;
   observaciones: string | null;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fertilización (fertirriego). Copia de `backend/src/contracts`. Ver docs/FERTILIZACION-DISEÑO.md.
+// Regla base: toda aplicación va en un riego del bloque (bloque × día); un riego
+// puede ir sin fertilizante.
+// ─────────────────────────────────────────────────────────────────────────────
+export type FertSector = "adulto" | "clonal";
+
+/** Persona que aplica en la caseta (externa: no es usuario de la app). */
+export interface FertAplicador {
+  id: string;
+  nombre: string;
+  /** false = eliminado de la lista; se conserva para no perder el nombre en lo ya registrado. */
+  activo: boolean;
+}
+
+export interface FertProducto {
+  id: string;
+  nombre: string;
+  /** Unidad en que se aplica y se registra. */
+  unidad: "kg" | "L";
+  /** Unidad de la dosis del programa de la asesoría. */
+  unidadPrograma: "kg/ha" | "L/ha" | "cc/ha";
+  /** kg por litro; solo hace falta si la dosis y la aplicación van en unidades distintas (kg ↔ L). */
+  densidad: number | null;
+  /** Tamaño del saco si se entrega en sacos. */
+  sacoKg: number | null;
+  /** Lo mínimo que se mide en terreno, en `unidad`. */
+  paso: number;
+  /** Tope por riego en kg/ha por cada mm de riego (nitrato de potasio). */
+  topeKgHaMm: number | null;
+  /** En cuántos riegos se reparte la dosis del mes (sin tope). */
+  riegos: number;
+  /** No va en el mismo estanque que otros productos. */
+  estanqueAparte: boolean;
+  /** Precio por `unidad`; todavía no se usa. */
+  precio: number | null;
+  /** false = eliminado; se conserva para no perder el nombre en lo ya registrado. */
+  activo: boolean;
+}
+
+export interface FertAplicacion {
+  id: string;
+  bloqueId: string;
+  productoId: string;
+  /** Mes del programa al que se carga (YYYY-MM). */
+  mes: string;
+  /** Día del riego en que va; null si el libro no traía una fecha legible. */
+  fecha: string | null;
+  /** Lo indicado en la orden, en la unidad del producto. */
+  dosis: number | null;
+  /** Lo aplicado; null = está en la orden y todavía no se aplica. */
+  real: number | null;
+  aplicadorId: string | null;
+  origen: "libro" | "app";
+  /** ¿El ICC registra riego del bloque ese día (±1)? null = fuera del periodo cargado. */
+  riegoIcc: boolean | null;
+  /** Lo que estaba escrito en el libro cuando no era un número o una fecha. */
+  textoLibro?: string;
+}
+
+export interface Fertilizacion {
+  temporada: string;
+  meses: string[];
+  productos: FertProducto[];
+  aplicadores: FertAplicador[];
+  /** Dosis por hectárea: sector → mes → producto. */
+  programa: Record<FertSector, Record<string, Record<string, number>>>;
+  /** Por bloque: cuenta contable (editable), ha y mm/riego según el libro. */
+  libro: Record<string, { cuenta: number | null; ha: number; mm: number }>;
+  /** Bloques cuya cuenta en las hojas de producto del libro no es la de su hoja BD. */
+  cuentasHoja: Record<string, number>;
+  icc: { desde: string; hasta: string };
+  aplicaciones: FertAplicacion[];
+}
+
+export interface FertAplicacionInput {
+  bloqueId: string;
+  productoId: string;
+  fecha: string;
+  dosis: number;
+  real: number | null;
+  aplicadorId: string | null;
+}
+
+export interface FertProgramaInput {
+  sector: FertSector;
+  mes: string;
+  productoId: string;
+  dosis: number | null;
+}
+
+/** Listas que se editan completas desde «ajustes». */
+export type FertAjustesInput =
+  | { aplicadores: FertAplicador[] }
+  | { productos: FertProducto[] }
+  | { cuentas: Record<string, number | null> };
+
+/** Lo que deja una importación del libro de fertilización (.xlsx). */
+export interface ResultadoImportacionFert {
+  /** Aplicaciones con real leídas de las hojas de producto. */
+  aplicaciones: number;
+  /** Dosis del programa (sector × mes × producto) escritas. */
+  dosis: number;
+  productos: number;
+  aplicadores: number;
+  /** Bloques del libro que no existen en el campo: sus datos no se importan. */
+  sinBloque: string[];
+  datos: Fertilizacion;
+}

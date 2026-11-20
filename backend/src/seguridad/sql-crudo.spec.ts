@@ -58,6 +58,7 @@ describe("SQL escrita a mano", () => {
     }
     expect(usos.sort()).toEqual(
       [
+        "src/fertilizacion/fertilizacion.service.ts :: SELECT pg_advisory_xact_lock(hashtext('fertilizacion'), hashtext(${campo}))",
         "src/informe-icc/informe-icc.service.ts :: SELECT pg_advisory_xact_lock(hashtext('icc_carga'), hashtext(${campo}))",
         "src/lib/persistencia.ts :: SELECT 1",
         "src/planificacion/plan-store.ts :: SELECT pg_advisory_xact_lock(hashtext(${campoUuid}), hashtext(${lunes}))",

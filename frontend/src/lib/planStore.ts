@@ -6,8 +6,12 @@
 import type {
   AnotacionCelda,
   ConfigAuto,
+  FertAplicacion,
+  FertAplicador,
+  FertProducto,
+  FertSector,
   OrigenCelda,
-} from "@/api";
+} from "@/api/types";
 
 export interface PlanGuardado {
   et0: (number | null)[];
@@ -119,3 +123,26 @@ export const guardarProgramaDiario = (
   turnos: TurnoGuardado[],
   nota: string | null,
 ): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { turnos, nota });
+
+// ---------------------------------------------------------------- fertilización
+/** Lo que se edita en Fertilización: aplicaciones propias y ajustes sobre lo importado del libro. */
+export interface FertGuardado {
+  aplicaciones: FertAplicacion[];
+  /** Dosis cambiadas a mano: sector → mes → producto (null = sin dosis). */
+  programa: Partial<Record<FertSector, Record<string, Record<string, number | null>>>>;
+  /** Listas completas una vez editadas (sin editar: las del libro). */
+  productos?: FertProducto[];
+  aplicadores?: FertAplicador[];
+  /** Cuenta contable cambiada a mano, por bloque. */
+  cuentas?: Record<string, number | null>;
+}
+
+const K_FERT = (campoId: string) => `corpia.fert.${campoId}`;
+
+export const leerFert = (campoId: string): FertGuardado => ({
+  aplicaciones: [],
+  programa: {},
+  ...leer<Partial<FertGuardado>>(K_FERT(campoId), {}),
+});
+
+export const guardarFert = (campoId: string, datos: FertGuardado): void => escribir(K_FERT(campoId), datos);
