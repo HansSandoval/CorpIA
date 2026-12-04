@@ -7,6 +7,7 @@
  * Una franja oscura separa los turnos de hora, como en la orden original.
  * Usa `exceljs`, como el programa diario.
  */
+import "./excelSinEval";
 import ExcelJS from "exceljs";
 
 export interface FilaOrdenExport {

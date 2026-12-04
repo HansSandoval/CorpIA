@@ -4,6 +4,7 @@
  * centrada, franjas verdes alternadas, logo de Córpora Agrícola. Usa
  * `exceljs` (no `xlsx`/SheetJS: la edición community no permite estilos).
  */
+import "./excelSinEval";
 import ExcelJS from "exceljs";
 import type { Bloque } from "@/api";
 import { fechaCompleta } from "@/lib/semana";

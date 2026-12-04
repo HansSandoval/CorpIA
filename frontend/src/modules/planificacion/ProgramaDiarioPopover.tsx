@@ -29,6 +29,7 @@ import type { Grupo } from "./planUtils";
 import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
 import { useCampo } from "@/context/CampoProvider";
 import { useEsMovil } from "@/lib/usePantalla";
+import { avisarFalloDescarga } from "@/lib/falloDescarga";
 
 type Arrastre = { codigo: string; sector: string; orden: number };
 
@@ -169,7 +170,7 @@ export function ProgramaDiarioPopover({
                             campoNombre,
                             pd.nota,
                           ),
-                        ),
+                        ).catch(avisarFalloDescarga),
                     },
                     {
                       label: "PDF",
@@ -182,7 +183,7 @@ export function ProgramaDiarioPopover({
                             campoNombre,
                             pd.nota,
                           ),
-                        ),
+                        ).catch(avisarFalloDescarga),
                     },
                   ].map((op) => (
                     <button

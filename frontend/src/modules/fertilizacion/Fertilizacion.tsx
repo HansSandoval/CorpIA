@@ -22,6 +22,7 @@ import { api } from "@/api";
 import type { Bloque, FertAplicacionInput, FertAplicador, FertProducto, FertSector, Fertilizacion as Fert, ResultadoImportacionFert } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { useEsMovil } from "@/lib/usePantalla";
+import { avisarFalloDescarga } from "@/lib/falloDescarga";
 import { fechaCompleta, isoHoy, lunesDe, sumarDias } from "@/lib/semana";
 import {
   avance,
@@ -406,7 +407,7 @@ function OrdenDelDia({
                       aplicador: nombreAplicador(x.aplicacion!.aplicadorId),
                     })),
                   ),
-                )
+                ).catch(avisarFalloDescarga)
               }
             >
               <Download size={12} /> descargar orden
