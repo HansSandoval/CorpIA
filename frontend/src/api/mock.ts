@@ -1059,3 +1059,4 @@ export async function mockImportarLibroFert(campoId = CAMPO_ID): Promise<Resulta
     datos,
   };
 }
+export { mockGuardarTurnos, mockRiegoTurnos, mockTurnos } from "./mockTurnos";

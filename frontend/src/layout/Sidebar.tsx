@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LifeBuoy, LogOut, Menu, Sprout, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, CalendarRange, CloudSun, Gauge, KeyRound, LayoutGrid, LifeBuoy, LogOut, Menu, Sprout, Users, X, type LucideIcon } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, VELO } from "@/design/tokens";
 import { useCampo } from "@/context/CampoProvider";
 import { useAuth } from "@/context/AuthProvider";
@@ -9,13 +9,14 @@ import { CambiarPasswordModal } from "@/modules/auth/PantallasAuth";
 import { LOGO_SRC } from "@/lib/logo";
 import { useEsMovil } from "@/lib/usePantalla";
 
-export type ModuloId = "resumen" | "planificacion" | "riego" | "fertilizacion" | "clima" | "usuarios";
+export type ModuloId = "resumen" | "planificacion" | "riego" | "fertilizacion" | "turnos" | "clima" | "usuarios";
 
 export const NAV: { id: ModuloId; label: string; icon: LucideIcon }[] = [
   { id: "resumen", label: "Resumen", icon: LayoutGrid },
   { id: "planificacion", label: "Planificación", icon: CalendarRange },
   { id: "riego", label: "Riego automatizado", icon: Gauge },
   { id: "fertilizacion", label: "Fertilización", icon: Sprout },
+  { id: "turnos", label: "Turnos", icon: CalendarClock },
   { id: "clima", label: "Estación climática", icon: CloudSun },
 ];
 

@@ -166,6 +166,22 @@ export class PrismaFalso {
     findMany: async () => [],
   };
 
+  turnos = new Map<string, { datos: unknown; actualizadoPor: string | null }>();
+  turnosCampo = {
+    findUnique: async ({ where }: { where: { campoId: string } }) => this.turnos.get(where.campoId) ?? null,
+    upsert: async ({ where, create, update }: { where: { campoId: string }; create: { datos: unknown; actualizadoPor: string | null }; update: { datos: unknown; actualizadoPor: string | null } }) => {
+      const fila = this.turnos.has(where.campoId) ? update : create;
+      this.turnos.set(where.campoId, { datos: fila.datos, actualizadoPor: fila.actualizadoPor });
+      return this.turnos.get(where.campoId)!;
+    },
+  };
+
+  programaDiario = {
+    findMany: async () => [
+      { fecha: new Date("2026-12-02T00:00:00Z"), turnos: [{ horaInicio: "21:00", _count: { bloques: 3 } }, { horaInicio: "08:00", _count: { bloques: 2 } }] },
+    ],
+  };
+
   $transaction = async (arg: unknown) => {
     if (typeof arg === "function") return (arg as (tx: this) => Promise<unknown>)(this);
     return Promise.all(arg as Promise<unknown>[]);

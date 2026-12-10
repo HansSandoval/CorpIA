@@ -29,6 +29,13 @@ export const SOLO_CALCULO = "soloCalculo";
  */
 export const SoloCalculo = () => SetMetadata(SOLO_CALCULO, true);
 
+export const CUALQUIER_ROL = "cualquierRolEdita";
+/**
+ * Escritura que puede hacer cualquier rol con sesión, en cualquier campo
+ * (también auditor). Por ahora solo Turnos, a pedido del dueño.
+ */
+export const CualquierRolEdita = () => SetMetadata(CUALQUIER_ROL, true);
+
 const ROLES_KEY = "roles";
 /** Restringe la ruta a estos roles globales (además de exigir sesión). */
 export const Roles = (...roles: RolUsuario[]) => SetMetadata(ROLES_KEY, roles);

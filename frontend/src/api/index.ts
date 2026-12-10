@@ -42,6 +42,8 @@ import type {
   FertAplicacionInput,
   FertProgramaInput,
   Fertilizacion,
+  TurnosDatos,
+  TurnosRiegoDia,
 } from "./types";
 
 export * from "./types";
@@ -254,6 +256,24 @@ export const api = {
     return USE_MOCK
       ? conMock((mock) => mock.mockGuardarAjustesFert(campoId, input), 0)
       : send("PUT", `/campos/${campoId}/fertilizacion/ajustes`, input);
+  },
+
+  // ------------------------------------------------------------------ turnos
+  // Se guarda completo en el servidor; por ahora cualquier rol lee y edita.
+  turnos(campoId: string): Promise<TurnosDatos> {
+    return USE_MOCK ? conMock((mock) => mock.mockTurnos(campoId), 0) : http(`/campos/${campoId}/turnos`);
+  },
+  /** Guarda todo lo de turnos de una vez (personas, reglas, festivos y lo puesto a mano). */
+  guardarTurnos(campoId: string, datos: TurnosDatos): Promise<TurnosDatos> {
+    return USE_MOCK
+      ? conMock((mock) => mock.mockGuardarTurnos(campoId, datos), 0)
+      : send("PUT", `/campos/${campoId}/turnos`, datos);
+  },
+  /** Riego por día calendario (00:00 → 24:00), leído de la programación diaria guardada. */
+  riegoTurnos(campoId: string, desde: string, hasta: string): Promise<TurnosRiegoDia[]> {
+    return USE_MOCK
+      ? conMock((mock) => mock.mockRiegoTurnos(campoId, desde, hasta), 0)
+      : http(`/campos/${campoId}/turnos/riego`, { desde, hasta });
   },
 };
 

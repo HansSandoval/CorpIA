@@ -11,6 +11,7 @@ import type {
   FertProducto,
   FertSector,
   OrigenCelda,
+  TurnosDatos,
 } from "@/api/types";
 
 export interface PlanGuardado {
@@ -146,3 +147,10 @@ export const leerFert = (campoId: string): FertGuardado => ({
 });
 
 export const guardarFert = (campoId: string, datos: FertGuardado): void => escribir(K_FERT(campoId), datos);
+
+// ---------------------------------------------------------------------- turnos
+const K_TURNOS = (campoId: string) => `corpia.turnos.${campoId}`;
+
+export const leerTurnos = (campoId: string): TurnosDatos | null => leer<TurnosDatos | null>(K_TURNOS(campoId), null);
+
+export const guardarTurnos = (campoId: string, datos: TurnosDatos): void => escribir(K_TURNOS(campoId), datos);

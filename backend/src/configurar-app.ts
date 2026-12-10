@@ -1,7 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { ValidationPipe } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import type { NextFunction, Request, Response } from "express";
+import { json, type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
@@ -20,6 +20,13 @@ export function configurarApp(app: INestApplication): INestApplication {
   // límite por IP y la auditoría verían siempre la IP del proxy.
   if (process.env.TRUST_PROXY) express.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
   express.disable("x-powered-by");
+  // Turnos se guarda completo (personas, reglas, lo puesto a mano y el historial) y pasa de los
+  // 100 KB por defecto: solo esa ruta acepta hasta 1 MB; el resto sigue con el límite de siempre.
+  // (Envuelto con otro nombre: si la capa se llama «jsonParser», Nest cree que ya hay parser global y no pone el suyo.)
+  const jsonTurnos = json({ limit: "1mb" });
+  express.use(/^\/campos\/[^/]+\/turnos\/?$/, function parserTurnos(req: Request, res: Response, next: NextFunction) {
+    jsonTurnos(req, res, next);
+  });
 
   app.use(helmet());
   app.use(cookieParser());

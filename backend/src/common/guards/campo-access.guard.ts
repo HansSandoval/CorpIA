@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable, 
 import { Reflector } from "@nestjs/core";
 import { FUENTE_DATOS, type FuenteDatos } from "../../datos/fuente-datos";
 import {
+  CUALQUIER_ROL,
   MENSAJE_DEBE_CAMBIAR,
   SOLO_CALCULO,
   SesionResolver,
@@ -20,7 +21,8 @@ const METODOS_LECTURA = new Set(["GET", "HEAD", "OPTIONS"]);
  *   3. LECTURA: cualquier rol ve cualquier campo (admin, general,
  *      admin_campo y auditor ven todos);
  *   4. ESCRITURA (POST/PUT/PATCH/DELETE): admin y general en cualquier campo,
- *      admin_campo solo en sus campos asignados, auditor nunca (403).
+ *      admin_campo solo en sus campos asignados, auditor nunca (403) —
+ *      salvo las rutas marcadas `@CualquierRolEdita()` (Turnos).
  *
  * Es la única barrera de autorización de los datos de riego: los
  * controladores de planificación, programa diario, riego y clima la aplican
@@ -46,6 +48,7 @@ export class CampoAccessGuard implements CanActivate {
 
     const soloCalculo = this.reflector.get<boolean>(SOLO_CALCULO, ctx.getHandler());
     if (METODOS_LECTURA.has(req.method) || soloCalculo) return true;
+    if (this.reflector.get<boolean>(CUALQUIER_ROL, ctx.getHandler())) return true;
     if (!puedeEditarCampo(usuario, campoId)) {
       throw new ForbiddenException(
         usuario.rol === "auditor"

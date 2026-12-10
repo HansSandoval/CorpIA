@@ -782,3 +782,132 @@ export interface ResultadoImportacionFert {
   sinBloque: string[];
   datos: Fertilizacion;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Turnos del personal de riego (caseteros). Solo banco de pruebas por ahora.
+// Reglas pactadas en el acuerdo «Turnos de riego — acuerdo de funcionamiento».
+// El día de turnos va de las 22:00 del día anterior a las 22:00: primero su
+// noche, después la jornada / turno día y después la tarde.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type TipoTurno = "noche" | "dia" | "tarde";
+
+export interface TurnosAusencia {
+  desde: string; // YYYY-MM-DD
+  hasta: string;
+  motivo: string;
+}
+
+export interface TurnosPersona {
+  id: string;
+  nombre: string;
+  /** Casetero: entra a la rotación de turnos. Los demás solo llevan horas extra a mano. */
+  rotacion: boolean;
+  /** Fechas de ingreso / salida (null = sin límite). */
+  desde: string | null;
+  hasta: string | null;
+  /** % AFP + Fonasa como fracción (0,1816). */
+  afp: number;
+  /** $ de movilización por turno. */
+  movTurno: number;
+  /** $ fijo de movilización en un mes con turnos. */
+  movTurnoFijo: number;
+  /** $ de movilización por control de helada. */
+  movHelada: number;
+  ausencias: TurnosAusencia[];
+}
+
+/** Una versión de las reglas: rige desde `desde` hasta la siguiente versión. */
+export interface TurnosReglas {
+  desde: string;
+  /** Llegada antes del riego para posicionarse (min). Riego que parte antes de jornadaInicio + esto lo cubre la noche. */
+  llegadaMin: number;
+  jornadaInicio: string;
+  jornadaFin: string;
+  jornadaFinViernes: string;
+  horasJornada: number;
+  horasJornadaViernes: number;
+  diaInicio: string;
+  diaFin: string;
+  horasDia: number;
+  tardeInicio: string;
+  tardeFin: string;
+  horasTarde: number;
+  /** La noche del día D parte a `tardeFin` de D y termina a esta hora de D+1. */
+  nocheFin: string;
+  horasNoche: number;
+  /** Bono de turno día de fin de semana o festivo, tarde de fin de semana o festivo y noche (columna «turno 12.000»). */
+  bonoCompleto: number;
+  /** Bono de la tarde en día hábil (columna «turno 5.500»). */
+  bonoTardeHabil: number;
+  maxHeDia: number;
+  baseSemanal: number;
+  descansoMinHoras: number;
+  domingosLibres: number;
+  colacion: number;
+  movDiaNormal: number;
+  /** Minutos de riego que se aceptan fuera de un turno sin poner otro (antes de las 08:30, después de la jornada o de las 22:00). */
+  toleranciaMin?: number;
+  /** Noches seguidas como máximo para una misma persona. */
+  maxNochesSeguidas?: number;
+  /** Semanas seguidas con noches como máximo para una misma persona. */
+  maxSemanasNoche?: number;
+  /** Días que una persona puede trabajar en una semana de lunes a domingo. */
+  maxDiasSemana?: number;
+}
+
+export interface TurnosFestivo {
+  fecha: string;
+  nombre: string;
+}
+
+/** Riego de un día puesto a mano (minutos desde las 00:00 del día, entre 0 y 1440). */
+export interface TurnosRiegoManual {
+  inicio: number;
+  fin: number;
+}
+
+/** Horas extra de una persona en un día, puestas a mano (null = vacío a propósito). Los turnos salen de quién hace cada turno. */
+export interface TurnosCeldaManual {
+  he?: number | null;
+}
+
+export type CampoPagoTurnos =
+  | "CO" | "CP" | "CT" | "CU" | "CV" | "CW" | "CY"
+  | "DB" | "DC" | "DD" | "DE" | "DF" | "DG" | "DH" | "DI" | "DJ" | "DK" | "DN";
+
+export interface TurnosCambio {
+  en: string; // ISO
+  por: string;
+  que: string;
+}
+
+export interface TurnosDatos {
+  personas: TurnosPersona[];
+  reglas: TurnosReglas[];
+  festivos: TurnosFestivo[];
+  /** Por fecha: riego puesto a mano (null = sin riego ese día). */
+  riego: Record<string, TurnosRiegoManual | null>;
+  /** Por fecha y turno: personas puestas a mano ([] = ese turno no va). */
+  turnos: Record<string, Partial<Record<TipoTurno, string[]>>>;
+  /** `${personaId}|${fecha}` → valores a mano. */
+  celdas: Record<string, TurnosCeldaManual>;
+  /** Semanas entregadas en PDF: por fecha, quién hace cada turno tal como se entregó. Lo calculado ya no las cambia. */
+  publicado?: Record<string, Record<TipoTurno, string[]>>;
+  /**
+   * La propuesta automática tal como estaba al último cambio a mano: el cálculo
+   * prefiere a esas mismas personas (si siguen cumpliendo las reglas) para que
+   * un cambio no reordene el resto del mes.
+   */
+  propuesta?: Record<string, Partial<Record<TipoTurno, string[]>>>;
+  /** `${YYYY-MM}` → personaId → campo → valor a mano. */
+  pago: Record<string, Record<string, Partial<Record<CampoPagoTurnos, number | string | null>>>>;
+  cambios: TurnosCambio[];
+}
+
+/** Riego que la app lee de la programación diaria, por día calendario (minutos desde las 00:00 del día). */
+export interface TurnosRiegoDia {
+  fecha: string;
+  tramos: [number, number][];
+  origen: "programa" | "estimado";
+}

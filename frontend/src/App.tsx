@@ -9,6 +9,7 @@ import { Planificacion } from "@/modules/planificacion/Planificacion";
 import { RiegoAutomatizado } from "@/modules/riego/RiegoAutomatizado";
 import { EstacionClimatica } from "@/modules/clima/EstacionClimatica";
 import { Fertilizacion } from "@/modules/fertilizacion/Fertilizacion";
+import { Turnos } from "@/modules/turnos/Turnos";
 import { Usuarios } from "@/modules/usuarios/Usuarios";
 import { AyudaProvider } from "@/context/ayuda";
 import { Recorrido } from "@/design/Recorrido";
@@ -30,6 +31,8 @@ function Contenido({ modulo }: { modulo: ModuloId }) {
       return <RiegoAutomatizado key={campoId} />;
     case "fertilizacion":
       return <Fertilizacion key={campoId} />;
+    case "turnos":
+      return <Turnos key={campoId} />;
     case "clima":
       return <EstacionClimatica key={campoId} />;
   }

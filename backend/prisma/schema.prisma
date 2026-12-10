@@ -74,6 +74,7 @@ model Campo {
   fertAplicadores     FertAplicador[]
   fertPrograma        FertPrograma[]
   fertAplicaciones    FertAplicacion[]
+  turnos              TurnosCampo?
 
   @@map("campos")
 }
@@ -768,4 +769,18 @@ model FertAplicacion {
   @@index([aplicadorId])
   @@index([usuarioId])
   @@map("fert_aplicacion")
+}
+
+/// Turnos del personal de riego de un campo: personas, reglas, festivos, lo
+/// puesto a mano, semanas entregadas y pago. Se guarda completo (como lo edita
+/// la pantalla); el cálculo está en `frontend/src/lib/turnos.ts`.
+model TurnosCampo {
+  campoId        String   @id @map("campo_id") @db.Uuid
+  datos          Json
+  actualizadoEn  DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
+  actualizadoPor String?  @map("actualizado_por") @db.Uuid
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@map("turnos_campo")
 }
