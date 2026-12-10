@@ -909,5 +909,6 @@ export interface TurnosDatos {
 export interface TurnosRiegoDia {
   fecha: string;
   tramos: [number, number][];
-  origen: "programa" | "estimado";
+  /** programación diaria guardada, el automático armado con la planificación, o estimado (solo banco de pruebas). */
+  origen: "programa" | "planificacion" | "estimado";
 }

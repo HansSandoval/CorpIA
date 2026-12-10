@@ -125,15 +125,20 @@ export function validarTurnos(body: unknown): Obj {
 
 // ─────────────────────────────────────────────────────────── riego por día
 
+export type OrigenRiegoTurnos = "programa" | "planificacion";
+
 export interface TurnosRiegoDia {
   fecha: string;
   /** Minutos desde las 00:00 del día calendario. */
   tramos: [number, number][];
-  origen: "programa";
+  /** «programa» si algo de ese día sale de una programación diaria guardada. */
+  origen: OrigenRiegoTurnos;
 }
 
 export interface ProgramaParaTurnos {
   fecha: string;
+  /** Guardado en la programación diaria, o el automático armado con la planificación. */
+  origen: OrigenRiegoTurnos;
   turnos: { horaInicio: string; bloques: number }[];
 }
 
@@ -152,6 +157,7 @@ const aMin = (hhmm: string): number => {
  */
 export function riegoParaTurnos(programas: ProgramaParaTurnos[], desde: string, hasta: string): TurnosRiegoDia[] {
   const porDia = new Map<string, [number, number][]>();
+  const guardado = new Set<string>();
   for (const p of programas) {
     for (const t of p.turnos) {
       if (!t.bloques || !HORA.test(t.horaInicio)) continue;
@@ -161,9 +167,14 @@ export function riegoParaTurnos(programas: ProgramaParaTurnos[], desde: string, 
       const lista = porDia.get(dia) ?? [];
       lista.push([m, Math.min(m + 60, 1440)]);
       porDia.set(dia, lista);
+      if (p.origen === "programa") guardado.add(dia);
     }
   }
   return [...porDia.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([fecha, tramos]) => ({ fecha, tramos: tramos.sort((a, b) => a[0] - b[0]), origen: "programa" as const }));
+    .map(([fecha, tramos]) => ({
+      fecha,
+      tramos: tramos.sort((a, b) => a[0] - b[0]),
+      origen: guardado.has(fecha) ? ("programa" as const) : ("planificacion" as const),
+    }));
 }

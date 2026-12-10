@@ -256,7 +256,7 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
       titulo: "Turnos",
       texto: "Turnos",
       explicacion:
-        "La app propone los turnos de cada día a partir del riego de la programación diaria y reparte a los caseteros para que la plata en bonos y las noches del mes queden parejas (máximo 3 noches seguidas y 2 semanas seguidas con noche). Cada turno es del día en que parte: la noche del martes va de 22:00 del martes a 08:00 del miércoles. Hay una holgura de hasta 20 minutos con el riego antes de pedir otro turno.",
+        "La app propone los turnos de cada día a partir del riego de la planificación (o de la programación diaria, si ese día está guardada) y reparte a los caseteros para que la plata en bonos y las noches del mes queden parejas (máximo 3 noches seguidas y 2 semanas seguidas con noche). Cada turno es del día en que parte: la noche del martes va de 22:00 del martes a 08:00 del miércoles. Hay una holgura de hasta 20 minutos con el riego antes de pedir otro turno.",
     },
     {
       titulo: "Elegir el mes",

@@ -6,6 +6,6 @@ import { PlanStore } from "./plan-store";
 @Module({
   controllers: [PlanificacionController],
   providers: [PlanificacionService, PlanStore],
-  exports: [PlanStore],
+  exports: [PlanStore, PlanificacionService],
 })
 export class PlanificacionModule {}

@@ -181,7 +181,7 @@ export interface DiaTurnos {
   tipo: TipoDia;
   festivo: string | null;
   /** Riego del día calendario (minutos desde las 00:00). */
-  riego: { inicio: number | null; fin: number | null; horas: number; origen: "programa" | "estimado" | "manual" | "sin" };
+  riego: { inicio: number | null; fin: number | null; horas: number; origen: TurnosRiegoDia["origen"] | "manual" | "sin" };
   requerido: Record<TipoTurno, boolean>;
   /** Horas extra sugeridas de la tarde por riego después de las 22:00 (no se suman). */
   heTarde: number;

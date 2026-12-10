@@ -2,7 +2,7 @@
  * Turnos del personal de riego: una sola hoja por mes, con dos maneras de verla.
  * - «Sencilla» (`VistaSemana`): la semana como tablero de turnos, para leer de un vistazo.
  * - «Planilla»: lo de abajo.
- * - Arriba, por día: el riego (de la programación diaria) y quién hace la
+ * - Arriba, por día: el riego (de la planificación o la programación diaria guardada) y quién hace la
  *   noche, el turno día y la tarde. La app lo propone; todo se cambia a mano.
  * - Al medio, la planilla por persona y día como «NOVIEMBRE 26»: turno 12.000,
  *   turno 5.500 y horas extra.
@@ -559,7 +559,7 @@ function Grilla({
                     onClick={() => alEditarRiego(d)}
                     title={[
                       r.inicio == null ? "sin riego" : `${aHora(r.inicio)}–${aHora(r.fin!)} · ${fmtNum(r.horas)} h`,
-                      r.origen === "estimado" ? "riego estimado (el día no tiene programación guardada)" : r.origen === "manual" ? "puesto a mano" : r.origen === "programa" ? "de la programación diaria" : "",
+                      r.origen === "estimado" ? "riego estimado (el día no tiene programación guardada)" : r.origen === "manual" ? "puesto a mano" : r.origen === "programa" ? "de la programación diaria" : r.origen === "planificacion" ? "según la planificación" : "",
                       ...d.avisos,
                     ]
                       .filter(Boolean)

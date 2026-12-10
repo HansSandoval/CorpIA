@@ -269,7 +269,7 @@ export const api = {
       ? conMock((mock) => mock.mockGuardarTurnos(campoId, datos), 0)
       : send("PUT", `/campos/${campoId}/turnos`, datos);
   },
-  /** Riego por día calendario (00:00 → 24:00), leído de la programación diaria guardada. */
+  /** Riego por día calendario (00:00 → 24:00): la programación diaria guardada o, si no hay, la planificación. */
   riegoTurnos(campoId: string, desde: string, hasta: string): Promise<TurnosRiegoDia[]> {
     return USE_MOCK
       ? conMock((mock) => mock.mockRiegoTurnos(campoId, desde, hasta), 0)
