@@ -7,8 +7,12 @@
  *   miércoles a las 08:00; cubre el riego de la madrugada del miércoles.
  * - Jornada (hábil, sin bono) o turno día (fin de semana / festivo) de 08:00 a
  *   17:15, tarde de 12:00 a 22:00 y noche de 22:00 a 08:00.
- * - Tolerancia (20 min): el riego que parte hasta 20 min antes de las 08:30,
+ * - El riego normal parte a las 08:00 con la jornada; la noche va solo si hay que
+ *   regar antes (lo que no cabe en la jornada y la tarde).
+ * - Tolerancia (20 min): el riego que parte hasta 20 min antes de las 08:00,
  *   o sigue hasta 20 min después de la jornada o de las 22:00, no pide otro turno.
+ * - Reparto: parejo a fin de mes (primero la plata en bonos del mes, después
+ *   las horas y las noches del mes).
  * - Riego después de las 22:00 lo cubre la tarde (horas extra sugeridas), salvo
  *   que esa noche vaya igual.
  * - Descanso mínimo entre turnos (8 h): después de la noche no trabaja ese día.
@@ -333,7 +337,14 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
     while (tieneEn(sumar(l, 7 * k))) k++;
     return n + k - 1;
   };
-  const noches28 = (e: EstadoPersona, f: string) => [...e.noches].filter((d) => d < f && d >= sumar(f, -28)).length;
+  // ── horas por persona y día
+  const horasDe = (f: string, act: Actividad | null) => {
+    if (!act || act === "descanso") return 0;
+    const R = reglasEn(datos.reglas, f);
+    if (act === "jornada") return diaSemana(f) === 4 ? R.horasJornadaViernes : R.horasJornada;
+    return act === "noche" ? R.horasNoche : act === "dia" ? R.horasDia : R.horasTarde;
+  };
+
 
   const dias = new Map<string, DiaTurnos>();
 
@@ -349,10 +360,11 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
     const tardeIni = aMin(R.tardeInicio);
     const tardeFin = aMin(R.tardeFin);
 
-    // La noche de hoy (22:00 → 08:00 de mañana) va si mañana se riega antes de las 08:30 (menos la tolerancia).
+    // La noche de hoy (22:00 → 08:00 de mañana) va solo si el riego no cabe en la jornada y la
+    // tarde: si mañana hay que regar antes de que llegue la jornada (08:00, menos la tolerancia).
     const fSig = sumar(f, 1);
     const Rs = reglasEn(datos.reglas, fSig);
-    const limiteSig = aMin(Rs.jornadaInicio) + Rs.llegadaMin - Rs.toleranciaMin;
+    const limiteSig = aMin(Rs.jornadaInicio) - Rs.toleranciaMin;
     const madrugadaSig = linea.en(b + 1440, b + 1440 + limiteSig);
 
     const despues = linea.en(b + finMedio + tol, b + tardeFin);
@@ -475,7 +487,14 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
         avisos.push(`Nadie cumple las reglas para ${t === "dia" ? "el turno día" : `la ${NOMBRE_TURNO[t]}`}: hay que ponerlo a mano.`);
         continue;
       }
-      const minNoches = Math.min(...candidatos.map(({ e }) => noches28(e, f)));
+      /** Noches y horas que lleva en el mes (el reparto apunta a quedar parejo a fin de mes). */
+      const nochesMes = (e: EstadoPersona) => [...e.noches].filter((d) => d.startsWith(mesF) && d < f).length;
+      const horasMes = (e: EstadoPersona) => {
+        let h = 0;
+        for (const [d, w] of e.trabajo) if (d.startsWith(mesF) && d < f) h += horasDe(d, w.act);
+        return h;
+      };
+      const minNoches = Math.min(...candidatos.map(({ e }) => nochesMes(e)));
       /** Turnos de fin de semana o festivo que lleva en el mes (para repartirlos parejo). */
       const findes = (e: EstadoPersona) => {
         let n = 0;
@@ -488,10 +507,11 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
         const sigueIgual = antes?.includes(p.id) ? 0 : 1;
         const plata = e.plata.get(mesF) ?? 0;
         const doms = domingosEn(e, mesF);
-        if (t !== "noche") return habil ? [sigueIgual, plata, noches28(e, f), doms] : [sigueIgual, findes(e), plata, doms, noches28(e, f)];
-        // Sigue con las noches quien venía haciéndolas (cambios graduales), sin pasarse de su parte.
-        const sigue = e.noches.has(sumar(f, -1)) && noches28(e, f) < minNoches + R.maxNochesSeguidas;
-        return [sigueIgual, sigue ? 0 : 1, noches28(e, f), plata, doms];
+        if (t !== "noche") return habil ? [sigueIgual, plata, horasMes(e), nochesMes(e), doms] : [sigueIgual, findes(e), plata, horasMes(e), doms];
+        // Sigue con las noches quien venía haciéndolas (cambios graduales), sin pasarse de su parte;
+        // si no, la toma quien lleva menos plata en el mes.
+        const sigue = e.noches.has(sumar(f, -1)) && nochesMes(e) < minNoches + R.maxNochesSeguidas;
+        return [sigueIgual, sigue ? 0 : 1, plata, nochesMes(e), horasMes(e), doms];
       };
       let mejor = candidatos[0];
       for (const c of candidatos.slice(1)) if (menor(clave(c), clave(mejor))) mejor = c;
@@ -599,14 +619,6 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
       }
     }
   }
-
-  // ── horas por persona y día
-  const horasDe = (f: string, act: Actividad | null) => {
-    if (!act || act === "descanso") return 0;
-    const R = reglasEn(datos.reglas, f);
-    if (act === "jornada") return diaSemana(f) === 4 ? R.horasJornadaViernes : R.horasJornada;
-    return act === "noche" ? R.horasNoche : act === "dia" ? R.horasDia : R.horasTarde;
-  };
 
   const fechasMes: string[] = [];
   for (let f = `${mes}-01`; f <= fin; f = sumar(f, 1)) fechasMes.push(f);

@@ -828,7 +828,7 @@ function EditorRiego({
   alCerrar: () => void;
   alGuardar: (v: { inicio: number; fin: number } | null | undefined) => void;
 }) {
-  const [ini, setIni] = useState(dia.riego.inicio != null ? aHora(dia.riego.inicio) : "08:30");
+  const [ini, setIni] = useState(dia.riego.inicio != null ? aHora(dia.riego.inicio) : "08:00");
   const [fin, setFin] = useState(dia.riego.fin != null ? aHora(dia.riego.fin) : "17:00");
   const v = riegoDesdeHoras(ini, fin);
   const n = Number(dia.fecha.slice(8));

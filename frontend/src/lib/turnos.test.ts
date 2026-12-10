@@ -91,13 +91,15 @@ test("la noche va en el día que parte: riego del miércoles desde las 05:00 →
   assert.equal(dia(r, "2026-12-02").requerido.noche, false);
 });
 
-test("riego que parte a las 08:10 no pide noche; a las 08:00 sí, y avisa", () => {
-  const a = calcularTurnos("2026-12", datos(), riego({ "2026-12-02": "08:10-15:00" }));
-  assert.equal(dia(a, "2026-12-01").requerido.noche, false);
-  const b = calcularTurnos("2026-12", datos(), riego({ "2026-12-02": "08:00-15:00" }));
+test("el riego normal parte a las 08:00 con la jornada: sin noche; antes de las 07:40 sí, y avisa", () => {
+  for (const desde of ["08:00", "07:40"]) {
+    const a = calcularTurnos("2026-12", datos(), riego({ "2026-12-02": `${desde}-15:00` }));
+    assert.equal(dia(a, "2026-12-01").requerido.noche, false, desde);
+  }
+  const b = calcularTurnos("2026-12", datos(), riego({ "2026-12-02": "07:30-15:00" }));
   const mar = dia(b, "2026-12-01");
   assert.equal(mar.requerido.noche, true);
-  assert.ok(mar.avisos.some((x) => x.includes("08:10")), mar.avisos.join(" | "));
+  assert.ok(mar.avisos.some((x) => x.includes("07:40")), mar.avisos.join(" | "));
 });
 
 test("si la noche va igual, ella cubre desde las 22:00 y la tarde no tiene horas extra", () => {
@@ -295,4 +297,16 @@ test("un cambio a mano no reordena el resto: se respeta la propuesta anterior", 
   const otro = ["ana", "beto", "caro", "dani"].find((id) => id !== antes.diaDe["2026-12-01"].asignado.tarde[0])!;
   const despues = calcularTurnos("2026-12", datos({ turnos: { "2026-12-01": { tarde: [otro] } }, propuesta }), rg);
   for (const f of ["2026-12-03", "2026-12-09", "2026-12-15"]) assert.deepEqual(despues.diaDe[f].asignado.tarde, antes.diaDe[f].asignado.tarde, f);
+});
+
+test("el reparto queda parejo a fin de mes: los bonos no se separan en más de un turno completo", () => {
+  // Tres meses de riego pesado y variado (noches, tardes con horas extra y fines de semana).
+  const dias: TurnosRiegoDia[] = [];
+  for (let i = 0, f = "2026-09-01"; i < 130; i++, f = sumar(f, 1)) {
+    const k = i % 3;
+    dias.push({ fecha: f, origen: "programa", tramos: [k === 0 ? [240, 1200] : k === 1 ? [480, 1140] : [480, 1380]] });
+  }
+  const r = calcularTurnos("2026-12", datos({ personas: ["ana", "beto", "caro", "dani", "eli"].map((n) => persona(n)) }), dias);
+  const bonos = r.pago.map((p) => p.v.CX);
+  assert.ok(Math.max(...bonos) - Math.min(...bonos) <= REGLAS_INICIALES.bonoCompleto, bonos.join(" / "));
 });
