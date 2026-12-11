@@ -116,9 +116,28 @@ export const aHora = (min: number): string => {
 const DIA_MS = 86_400_000;
 const parse = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
 const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-export const sumar = (iso: string, n: number): string => fmt(parse(iso) + n * DIA_MS);
+const cacheSumar = new Map<string, string>();
+export const sumar = (iso: string, n: number): string => {
+  const k = iso + n;
+  let v = cacheSumar.get(k);
+  if (v === undefined) {
+    if (cacheSumar.size > 200_000) cacheSumar.clear();
+    v = fmt(parse(iso) + n * DIA_MS);
+    cacheSumar.set(k, v);
+  }
+  return v;
+};
+const cacheDiaSemana = new Map<string, number>();
 /** 0 = lunes … 6 = domingo. */
-export const diaSemana = (iso: string): number => (new Date(parse(iso)).getUTCDay() + 6) % 7;
+export const diaSemana = (iso: string): number => {
+  let v = cacheDiaSemana.get(iso);
+  if (v === undefined) {
+    if (cacheDiaSemana.size > 50_000) cacheDiaSemana.clear();
+    v = (new Date(parse(iso)).getUTCDay() + 6) % 7;
+    cacheDiaSemana.set(iso, v);
+  }
+  return v;
+};
 const entre = (a: string, b: string) => Math.round((parse(b) - parse(a)) / DIA_MS);
 export const finDeMes = (mes: string): string => sumar(`${sumar(`${mes}-28`, 4).slice(0, 7)}-01`, -1);
 export const mesAnterior = (mes: string): string => sumar(`${mes}-01`, -1).slice(0, 7);
@@ -147,11 +166,19 @@ export function rangoCalculo(mes: string): { desde: string; hasta: string } {
   return { desde: `${mesAnterior(mes).slice(0, 4)}-01-01`, hasta: sumar(fin, 7 - diaSemana(fin)) };
 }
 
+const cacheReglas = new WeakMap<TurnosReglas[], Map<string, Reglas>>();
+/** Las reglas vigentes en `fecha` (no modificar el objeto: se comparte). */
 export function reglasEn(reglas: TurnosReglas[], fecha: string): Reglas {
+  let porFecha = cacheReglas.get(reglas);
+  if (!porFecha) cacheReglas.set(reglas, (porFecha = new Map()));
+  const hecho = porFecha.get(fecha);
+  if (hecho) return hecho;
   const orden = [...reglas].sort((a, b) => a.desde.localeCompare(b.desde));
   let r: TurnosReglas = orden[0] ?? REGLAS_INICIALES;
   for (const v of orden) if (v.desde <= fecha) r = v;
-  return { ...REGLAS_INICIALES, ...r };
+  const out = { ...REGLAS_INICIALES, ...r };
+  porFecha.set(fecha, out);
+  return out;
 }
 
 export type TipoDia = "habil" | "sabado" | "domingo" | "festivo";
@@ -283,6 +310,11 @@ interface EstadoPersona {
 }
 
 const vacioTurno = <T>(f: () => T): Record<TipoTurno, T> => ({ noche: f(), dia: f(), tarde: f() });
+/**
+ * Veces que se reparte un mes para emparejar los bonos (queda el más parejo): la primera mitad
+ * reparte parejo también los fines de semana; la segunda, si no alcanzó, deja mandar la plata.
+ */
+const INTENTOS_MES = 6;
 const TIPOS: TipoTurno[] = ["noche", "dia", "tarde"];
 
 export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRiegoDia[]): ResultadoTurnos {
@@ -348,7 +380,11 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
 
   const dias = new Map<string, DiaTurnos>();
 
-  for (let f = desde; f < hasta; f = sumar(f, 1)) {
+  /**
+   * Calcula el día `f`. `ajuste`: plata que se le suma (o resta) a cada uno al elegir, para emparejar
+   * el mes. `findesPrimero`: en fin de semana o festivo, primero quien lleva menos de esos turnos.
+   */
+  const procesarDia = (f: string, ajuste: Map<string, number>, findesPrimero: boolean) => {
     const R = reglasEn(datos.reglas, f);
     const b = base(f);
     const tipo = tipoDia(f, setFestivos);
@@ -487,34 +523,47 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
         avisos.push(`Nadie cumple las reglas para ${t === "dia" ? "el turno día" : `la ${NOMBRE_TURNO[t]}`}: hay que ponerlo a mano.`);
         continue;
       }
-      /** Noches y horas que lleva en el mes (el reparto apunta a quedar parejo a fin de mes). */
-      const nochesMes = (e: EstadoPersona) => [...e.noches].filter((d) => d.startsWith(mesF) && d < f).length;
-      const horasMes = (e: EstadoPersona) => {
-        let h = 0;
-        for (const [d, w] of e.trabajo) if (d.startsWith(mesF) && d < f) h += horasDe(d, w.act);
-        return h;
+      /**
+       * Lo que lleva en el mes hasta ayer (el reparto apunta a quedar parejo a fin de mes): horas,
+       * noches y turnos de fin de semana o festivo (para repartirlos parejo).
+       */
+      const llevaMes = (e: EstadoPersona) => {
+        let horas = 0;
+        let noches = 0;
+        let findes = 0;
+        for (let d = `${mesF}-01`; d < f; d = sumar(d, 1)) {
+          const w = e.trabajo.get(d);
+          if (!w) continue;
+          horas += horasDe(d, w.act);
+          if (e.noches.has(d)) noches++;
+          if (w.act !== "jornada" && w.act !== "descanso" && tipoDia(d, setFestivos) !== "habil") findes++;
+        }
+        return { horas, noches, findes };
       };
-      const minNoches = Math.min(...candidatos.map(({ e }) => nochesMes(e)));
-      /** Turnos de fin de semana o festivo que lleva en el mes (para repartirlos parejo). */
-      const findes = (e: EstadoPersona) => {
-        let n = 0;
-        for (const [d, w] of e.trabajo) if (d.startsWith(mesF) && d < f && w.act !== "jornada" && w.act !== "descanso" && tipoDia(d, setFestivos) !== "habil") n++;
-        return n;
-      };
+      const lleva = new Map(candidatos.map(({ p, e }) => [p.id, llevaMes(e)]));
+      const minNoches = Math.min(...[...lleva.values()].map((x) => x.noches));
       const antes = propuesta[f]?.[t];
       const clave = ({ p, e }: { p: TurnosPersona; e: EstadoPersona }): number[] => {
         // Primero quien ya lo tenía en la propuesta anterior: un cambio a mano no reordena el resto.
         const sigueIgual = antes?.includes(p.id) ? 0 : 1;
-        const plata = e.plata.get(mesF) ?? 0;
+        const plata = (e.plata.get(mesF) ?? 0) + (ajuste.get(p.id) ?? 0);
         const doms = domingosEn(e, mesF);
-        if (t !== "noche") return habil ? [sigueIgual, plata, horasMes(e), nochesMes(e), doms] : [sigueIgual, findes(e), plata, horasMes(e), doms];
+        const { horas, noches, findes } = lleva.get(p.id)!;
+        if (t !== "noche") {
+          if (habil) return [sigueIgual, plata, horas, noches, doms];
+          return findesPrimero ? [sigueIgual, findes, plata, horas, doms] : [sigueIgual, plata, findes, horas, doms];
+        }
         // Sigue con las noches quien venía haciéndolas (cambios graduales), sin pasarse de su parte;
         // si no, la toma quien lleva menos plata en el mes.
-        const sigue = e.noches.has(sumar(f, -1)) && nochesMes(e) < minNoches + R.maxNochesSeguidas;
-        return [sigueIgual, sigue ? 0 : 1, plata, nochesMes(e), horasMes(e), doms];
+        const sigue = e.noches.has(sumar(f, -1)) && noches < minNoches + R.maxNochesSeguidas;
+        return [sigueIgual, sigue ? 0 : 1, plata, noches, horas, doms];
       };
       let mejor = candidatos[0];
-      for (const c of candidatos.slice(1)) if (menor(clave(c), clave(mejor))) mejor = c;
+      let claveMejor = clave(mejor);
+      for (const c of candidatos.slice(1)) {
+        const k = clave(c);
+        if (menor(k, claveMejor)) [mejor, claveMejor] = [c, k];
+      }
       asignado[t] = [mejor.p.id];
       registrar(mejor.p.id, t, true);
     }
@@ -564,6 +613,83 @@ export function calcularTurnos(mes: string, datos: TurnosDatos, riego: TurnosRie
       entregado: !!pubDia,
       avisos,
     });
+  };
+
+  // ── mes a mes: se reparte, se mira cuánto quedó de bonos y, si quedó disparejo, se vuelve a
+  // repartir ese mes dándole prioridad a quien quedó corto (hasta INTENTOS_MES veces; queda el mejor).
+  const clonarEstado = () =>
+    new Map(
+      [...estado].map(([id, e]) => [
+        id,
+        { trabajo: new Map(e.trabajo), plata: new Map(e.plata), noches: new Set(e.noches), domingos: new Set(e.domingos) },
+      ]),
+    );
+  const ponerEstado = (copia: Map<string, EstadoPersona>) => {
+    for (const [id, e] of copia) {
+      const x = estado.get(id)!;
+      x.trabajo = new Map(e.trabajo);
+      x.plata = new Map(e.plata);
+      x.noches = new Set(e.noches);
+      x.domingos = new Set(e.domingos);
+    }
+  };
+  /**
+   * Cuán parejo quedó el mes en bonos: a cada casetero le toca en proporción a los días que estuvo
+   * disponible. `desvio` es lo que cada uno lleva de más (o de menos) y `brecha`, la distancia entre
+   * el que más y el que menos. `nochesDe`: cuántas noches de más tiene el que más tiene (sobre lo
+   * parejo que se acepta). `faltan`: turnos que nadie pudo tomar.
+   */
+  const medirMes = (m: string, f: string, finM: string) => {
+    const filas: { id: string; plata: number; noches: number; disp: number }[] = [];
+    for (const p of caseteros) {
+      const e = estado.get(p.id)!;
+      let disp = 0;
+      let noches = 0;
+      for (let d = f; d < finM; d = sumar(d, 1)) {
+        if (disponible(p, d)) disp++;
+        if (e.noches.has(d)) noches++;
+      }
+      if (disp) filas.push({ id: p.id, plata: e.plata.get(m) ?? 0, noches, disp });
+    }
+    const totalDisp = filas.reduce((a, x) => a + x.disp, 0);
+    const porDia = totalDisp ? filas.reduce((a, x) => a + x.plata, 0) / totalDisp : 0;
+    const desvio = new Map(filas.map((x) => [x.id, x.plata - porDia * x.disp]));
+    const v = [...desvio.values()];
+    const nochesPorDia = totalDisp ? filas.reduce((a, x) => a + x.noches, 0) / totalDisp : 0;
+    const dn = filas.map((x) => x.noches - nochesPorDia * x.disp);
+    const nochesDe = dn.length ? Math.max(0, Math.max(...dn) - Math.min(...dn) - reglasEn(datos.reglas, f).maxNochesSeguidas) : 0;
+    let faltan = 0;
+    for (let d = f; d < finM; d = sumar(d, 1)) faltan += dias.get(d)?.avisos.filter((a) => a.startsWith("Nadie cumple")).length ?? 0;
+    return { brecha: v.length ? Math.max(...v) - Math.min(...v) : 0, nochesDe, faltan, desvio };
+  };
+
+  for (let f = desde; f < hasta; ) {
+    const m = f.slice(0, 7);
+    let finM = sumar(finDeMes(m), 1);
+    if (finM > hasta) finM = hasta;
+    const inicio = clonarEstado();
+    const ajuste = new Map<string, number>();
+    let mejor: { puntaje: number[]; estado: Map<string, EstadoPersona>; dias: [string, DiaTurnos][] } | null = null;
+    let faltanPrimero = 0;
+    for (let intento = 0; intento < INTENTOS_MES; intento++) {
+      if (intento > 0) ponerEstado(inicio);
+      const diasMes: [string, DiaTurnos][] = [];
+      for (let d = f; d < finM; d = sumar(d, 1)) {
+        procesarDia(d, ajuste, intento < INTENTOS_MES / 2);
+        diasMes.push([d, dias.get(d)!]);
+      }
+      const { brecha, nochesDe, faltan, desvio } = medirMes(m, f, finM);
+      // Nunca más turnos sin nadie que el primer reparto; después noches parejas, menos turnos sin
+      // nadie y, al final, la plata pareja.
+      if (intento === 0) faltanPrimero = faltan;
+      const puntaje = [Math.max(0, faltan - faltanPrimero), nochesDe, faltan, brecha];
+      if (!mejor || menor(puntaje, mejor.puntaje)) mejor = { puntaje, estado: clonarEstado(), dias: diasMes };
+      if (!faltan && !nochesDe && brecha <= reglasEn(datos.reglas, f).bonoTardeHabil) break;
+      for (const [id, x] of desvio) ajuste.set(id, (ajuste.get(id) ?? 0) + x);
+    }
+    ponerEstado(mejor!.estado);
+    for (const [d, dia] of mejor!.dias) dias.set(d, dia);
+    f = finM;
   }
 
   // ── semanas que se muestran (las que tocan el mes, completas)

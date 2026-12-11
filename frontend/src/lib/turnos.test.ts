@@ -310,3 +310,21 @@ test("el reparto queda parejo a fin de mes: los bonos no se separan en más de u
   const bonos = r.pago.map((p) => p.v.CX);
   assert.ok(Math.max(...bonos) - Math.min(...bonos) <= REGLAS_INICIALES.bonoCompleto, bonos.join(" / "));
 });
+
+test("con vacaciones, los bonos quedan parejos en proporción a los días disponibles", () => {
+  // Riego pesado entre semana (tarde con horas extra) y corto el fin de semana.
+  const dias: TurnosRiegoDia[] = [];
+  for (let i = 0, f = "2026-09-01"; i < 100; i++, f = sumar(f, 1)) {
+    const finde = new Date(`${f}T00:00:00Z`).getUTCDay() % 6 === 0;
+    dias.push({ fecha: f, origen: "programa", tramos: [[480, finde ? 900 : 1260]] });
+  }
+  const personas = ["ana", "beto", "caro", "dani", "eli"].map((n) =>
+    persona(n, n === "eli" ? { ausencias: [{ desde: "2026-11-09", hasta: "2026-11-22", motivo: "vacaciones" }] } : {}),
+  );
+  const r = calcularTurnos("2026-11", datos({ personas }), dias);
+  const disp = (id: string) => (id === "eli" ? 30 - 14 : 30);
+  const total = r.pago.reduce((a, p) => a + p.v.CX, 0);
+  const totalDisp = r.pago.reduce((a, p) => a + disp(p.persona.id), 0);
+  const desvio = r.pago.map((p) => p.v.CX - (total / totalDisp) * disp(p.persona.id));
+  assert.ok(Math.max(...desvio) - Math.min(...desvio) <= REGLAS_INICIALES.bonoCompleto, r.pago.map((p) => `${p.persona.id} ${p.v.CX}`).join(" / "));
+});
