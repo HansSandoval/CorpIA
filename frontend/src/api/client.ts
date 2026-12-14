@@ -4,7 +4,7 @@
  * La sesión viaja en una cookie httpOnly que pone el backend (`credentials:
  * "include"`); el JavaScript nunca ve el token. Toda escritura manda el
  * header `X-CorpIA: 1` (el backend rechaza escrituras sin él: CSRF).
- * Un 401 dispara el evento `corpia:sesion-expirada` y la app vuelve al login.
+ * Un 401 dispara el evento `corpia:sesion-expirada` y la app pide entrar de nuevo (ver `AuthProvider`).
  * Login y usuarios SIEMPRE van al backend; los datos de riego respetan
  * `VITE_USE_MOCK`.
  */
@@ -44,6 +44,20 @@ export class ApiError extends Error {
 }
 
 export const EVENTO_SESION_EXPIRADA = "corpia:sesion-expirada";
+/** Se volvió a entrar sin salir de la pantalla: lo que quedó sin guardar se puede reintentar. */
+export const EVENTO_SESION_RESTAURADA = "corpia:sesion-restaurada";
+
+/**
+ * Con la sesión vencida nada sale hacia el servidor (salvo `/auth/…`): si en otra pestaña entra otra
+ * persona, los reintentos de esta no pueden guardar con su sesión.
+ */
+let sesionVencida = false;
+export const marcarSesionVencida = (v: boolean) => {
+  sesionVencida = v;
+};
+function exigirSesion(url: URL) {
+  if (sesionVencida && !url.pathname.includes("/auth/")) throw new ApiError(401, "Tu sesión venció. Entra de nuevo.");
+}
 
 /** Mensaje legible del cuerpo de error del backend (`{ message: string | string[] }`). */
 async function errorDe(res: Response): Promise<ApiError> {
@@ -59,6 +73,7 @@ async function errorDe(res: Response): Promise<ApiError> {
 }
 
 async function pedir<T>(method: string, url: URL, body?: unknown): Promise<T> {
+  exigirSesion(url);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["X-CorpIA"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -92,7 +107,9 @@ export function send<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: strin
 export async function subir<T>(path: string, campo: string, archivo: File): Promise<T> {
   const cuerpo = new FormData();
   cuerpo.append(campo, archivo, archivo.name);
-  const res = await fetch(urlApi(path).toString(), {
+  const url = urlApi(path);
+  exigirSesion(url);
+  const res = await fetch(url.toString(), {
     method: "POST",
     headers: { Accept: "application/json", "X-CorpIA": "1" },
     credentials: "include",

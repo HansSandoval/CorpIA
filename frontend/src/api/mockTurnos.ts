@@ -6,6 +6,7 @@
  */
 import { guardarTurnos, leerProgramaDiario, leerTurnos } from "@/lib/planStore";
 import { FESTIVOS_2026, REGLAS_INICIALES, aMin, sumar, diaSemana } from "@/lib/turnos";
+import { ApiError } from "./client";
 import { INICIO_JORNADA, type TurnosDatos, type TurnosPersona, type TurnosRiegoDia } from "./types";
 
 const P = (id: string, nombre: string, rotacion: boolean, afp: number, movTurno = 0, extra: Partial<TurnosPersona> = {}): TurnosPersona => ({
@@ -50,7 +51,9 @@ export function mockTurnos(campoId: string): TurnosDatos {
 }
 
 export function mockGuardarTurnos(campoId: string, datos: TurnosDatos): TurnosDatos {
-  guardarTurnos(campoId, datos);
+  const actual = leerTurnos(campoId)?.version;
+  if (actual && datos.version !== actual) throw new ApiError(409, "Turnos cambió desde que se cargó.");
+  guardarTurnos(campoId, { ...datos, version: new Date().toISOString() });
   return mockTurnos(campoId);
 }
 

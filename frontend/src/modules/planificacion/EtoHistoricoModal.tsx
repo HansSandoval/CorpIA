@@ -10,6 +10,7 @@ import { GhostButton } from "@/design/primitives";
 import { api, type EtoHistorico } from "@/api";
 import { NOM_MES } from "@/lib/semana";
 import { useCampo } from "@/context/CampoProvider";
+import { descartarCambios } from "@/lib/descartarCambios";
 
 const ORDEN = [5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3, 4]; // temporada mayo→abril
 
@@ -55,6 +56,9 @@ export function EtoHistoricoModal({
   const toggleAnio = (a: number) =>
     setAnios((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a].sort((x, y) => x - y)));
 
+  const sucio = !soloLectura && (Object.keys(valores).length > 0 || anios.join() !== inicial.aniosPromedio.join());
+  const cerrar = () => descartarCambios(sucio) && onCerrar();
+
   const guardar = async () => {
     if (soloLectura) return;
     setGuardando(true);
@@ -79,7 +83,7 @@ export function EtoHistoricoModal({
 
   return (
     <div
-      onClick={onCerrar}
+      onClick={cerrar}
       style={{
         position: "fixed",
         inset: 0,
@@ -120,7 +124,8 @@ export function EtoHistoricoModal({
             </div>
           </div>
           <button
-            onClick={onCerrar}
+            onClick={cerrar}
+            aria-label="Cerrar"
             style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}
           >
             <X size={18} />
@@ -198,7 +203,7 @@ export function EtoHistoricoModal({
           {error && (
             <span style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.alert, marginRight: "auto" }}>{error}</span>
           )}
-          <GhostButton onClick={onCerrar}>{soloLectura ? "cerrar" : "cancelar"}</GhostButton>
+          <GhostButton onClick={cerrar}>{soloLectura ? "cerrar" : "cancelar"}</GhostButton>
           {!soloLectura && <button
             onClick={guardar}
             disabled={guardando}

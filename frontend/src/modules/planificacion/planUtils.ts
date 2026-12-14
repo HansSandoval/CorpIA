@@ -19,6 +19,7 @@ export const nulos = <T = number | null>(): T[] => new Array(7).fill(null) as T[
 export type ResultadoSemana = { lunes: string; res: AutoPlanResultado };
 export type Grupo = { sector: string; bloques: Bloque[] };
 
+/** El plan tal como se manda (la versión la pone quien guarda). */
 export const aInput = (p: PlanSemana): PlanSemanaInput => ({
   lunes: p.lunes,
   et0: p.et0,

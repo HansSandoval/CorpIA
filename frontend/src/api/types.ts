@@ -178,7 +178,12 @@ export interface PlanSemana {
    */
   horasDisponiblesPorSector: Record<string, (number | null)[]>;
   guardado: boolean;
+  /** Versión guardada; se devuelve como `siVersion` al guardar. */
+  actualizadoEn?: string;
 }
+
+/** `siVersion` cuando al leer todavía no había nada guardado. */
+export const SIN_GUARDAR = "sin-guardar";
 
 export interface PlanSemanaInput {
   lunes: string;
@@ -191,6 +196,8 @@ export interface PlanSemanaInput {
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
   horasDisponiblesPorSector: Record<string, (number | null)[]>;
+  /** La versión que se leyó (o `SIN_GUARDAR`): si otro guardó después, el servidor responde 409. */
+  siVersion?: string;
 }
 
 /** Valor por defecto de horas disponibles (turno) cuando nadie lo ha escrito a mano. */
@@ -554,6 +561,8 @@ export interface ProgramaDiario {
   guardado: boolean;
   /** Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado). */
   nota: string;
+  /** Igual que `PlanSemana.actualizadoEn`. */
+  actualizadoEn?: string;
 }
 
 export interface ProgramaDiarioInput {
@@ -563,7 +572,10 @@ export interface ProgramaDiarioInput {
    * opcional: sin ella el turno conserva la hora que ya tenía ese día.
    */
   turnos: { orden: number; horaInicio?: string; bloques: string[] }[];
+  /** Sin ella, el día conserva la que tenía. */
   nota?: string;
+  /** Igual que `PlanSemanaInput.siVersion`. */
+  siVersion?: string;
 }
 
 /** Texto por defecto de `nota` para un día que todavía no se ha guardado nunca. */
@@ -903,6 +915,8 @@ export interface TurnosDatos {
   /** `${YYYY-MM}` → personaId → campo → valor a mano. */
   pago: Record<string, Record<string, Partial<Record<CampoPagoTurnos, number | string | null>>>>;
   cambios: TurnosCambio[];
+  /** Versión guardada: se devuelve tal cual al guardar; si otro guardó después, el servidor responde 409. */
+  version?: string;
 }
 
 /** Riego que la app lee de la programación diaria, por día calendario (minutos desde las 00:00 del día). */

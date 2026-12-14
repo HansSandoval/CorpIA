@@ -271,6 +271,55 @@ export function Login() {
   );
 }
 
+/** La sesión venció con la app abierta: el ingreso va encima y lo que se estaba editando sigue detrás. */
+export function SesionVencida() {
+  const { usuario, entrar, salir } = useAuth();
+  const [clave, setClave] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const onEntrar = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setEnviando(true);
+    try {
+      await entrar(usuario!.email, clave);
+    } catch (err) {
+      setError(mensajeDe(err));
+      setClave("");
+      setEnviando(false);
+    }
+  };
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Tu sesión venció"
+      tabIndex={-1}
+      // Las teclas no llegan a la app de atrás (Escape cerraría una ventana abierta; Ctrl+Z desharía la planilla).
+      onKeyDown={(e) => e.stopPropagation()}
+      style={{ position: "fixed", inset: 0, zIndex: 2000, overflow: "auto", outline: "none" }}
+    >
+      <Marco titulo="Tu sesión venció" sub="Entra de nuevo para seguir donde estabas.">
+        <form onSubmit={onEntrar} noValidate>
+          {error && <Aviso tono="error">{error}</Aviso>}
+          <Campo etiqueta="Correo">
+            <Entrada type="email" autoComplete="username" value={usuario?.email ?? ""} readOnly tabIndex={-1} style={{ background: T.bg, color: T.muted }} />
+          </Campo>
+          <Campo etiqueta="Contraseña">
+            <EntradaClave autoComplete="current-password" value={clave} onChange={(e) => setClave(e.target.value)} required autoFocus />
+          </Campo>
+          <BotonPrimario disabled={enviando || !clave}>{enviando ? "Entrando…" : "Entrar"}</BotonPrimario>
+          <div style={{ marginTop: 14, textAlign: "center" }}>
+            <Enlace onClick={() => window.confirm("Se pierde lo que no se alcanzó a guardar. ¿Entrar con otra cuenta?") && void salir().catch(() => undefined)}>
+              Entrar con otra cuenta
+            </Enlace>
+          </div>
+        </form>
+      </Marco>
+    </div>
+  );
+}
+
 /* ------------------------------------------------ clave nueva (dos variantes) */
 
 function FormClaveNueva({

@@ -11,6 +11,8 @@
  * `GrillaSemanas`.
  */
 import { useMemo, useState } from "react";
+import { X } from "lucide-react";
+import { AvisoDeshacer } from "@/design/AvisoDeshacer";
 import { useCampo } from "@/context/CampoProvider";
 import { FONT_SANS, T } from "@/design/tokens";
 import { isoHoy, moverSemana, semanaDe, type Semana } from "@/lib/semana";
@@ -39,13 +41,15 @@ export function Planificacion() {
     planesRef: plan.planesRef,
     guardarAhora: plan.guardarAhora,
     actualizar: plan.actualizar,
+    ofrecerDeshacer: plan.ofrecerDeshacer,
   });
   const eto = useEtoHistorico(campoId);
   const largo = useRiegoLargo({ campoId, semanas, setPlanes: plan.setPlanes });
   const popovers = useEdicionContextual();
 
   return (
-    <>
+    // Los avisos van arriba de la planilla: sin esta envoltura serían una columna más del marco.
+    <div style={{ flex: 1, minWidth: 0 }}>
       {plan.errorGuardado && (
         <div
           role="alert"
@@ -87,6 +91,33 @@ export function Planificacion() {
           </button>
         </div>
       )}
+      {plan.aviso && (
+        <div
+          role="alert"
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            background: T.soilSoft,
+            color: T.soil,
+            fontFamily: FONT_SANS,
+            fontSize: 13,
+            fontWeight: 500,
+            padding: "10px 18px",
+            borderBottom: `1px solid ${T.soil}33`,
+          }}
+        >
+          <span>{plan.aviso}</span>
+          <button onClick={plan.cerrarAviso} aria-label="Cerrar aviso" style={{ border: "none", background: "none", cursor: "pointer", color: T.soil, padding: 4, display: "grid" }}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {plan.accion && <AvisoDeshacer {...plan.accion} />}
     <GrillaSemanas
       campoId={campoId}
       campoNombre={campo?.nombre ?? campoId}
@@ -102,6 +133,6 @@ export function Planificacion() {
       largo={largo}
       popovers={popovers}
     />
-    </>
+    </div>
   );
 }

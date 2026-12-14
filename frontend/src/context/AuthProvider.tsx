@@ -1,10 +1,13 @@
 /**
  * Sesión del usuario. Al cargar pregunta `/auth/me` (la cookie httpOnly la
- * manda el navegador solo); un 401 en cualquier llamada (`EVENTO_SESION_EXPIRADA`)
- * devuelve al login.
+ * manda el navegador solo). Un 401 en cualquier llamada (`EVENTO_SESION_EXPIRADA`) con la app
+ * abierta marca la sesión como vencida SIN quitar al usuario: lo que estaba editando sigue en
+ * pantalla, detrás del ingreso. Si vuelve a entrar la misma persona se avisa con
+ * `EVENTO_SESION_RESTAURADA` para guardar lo pendiente; si entra otra, la app parte de cero.
  */
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, EVENTO_SESION_EXPIRADA } from "@/api/client";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ApiError, EVENTO_SESION_EXPIRADA, EVENTO_SESION_RESTAURADA, marcarSesionVencida } from "@/api/client";
+import { flushSync } from "react-dom";
 import { authApi } from "@/api/auth";
 import type { UsuarioPublico } from "@/api";
 import { AuthCtx, type AuthCtxValue } from "./auth-store";
@@ -13,6 +16,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<UsuarioPublico | null>(null);
   const [cargando, setCargando] = useState(true);
   const [servicioCaido, setServicioCaido] = useState(false);
+  const [expirada, setExpirada] = useState(false);
+  const usuarioRef = useRef(usuario);
+  usuarioRef.current = usuario;
   const [intento, setIntento] = useState(0);
   const reintentarSesion = useCallback(() => {
     setCargando(true);
@@ -37,7 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setServicioCaido(true);
       })
       .finally(() => vivo && setCargando(false));
-    const expirar = () => setUsuario(null);
+    const expirar = () => {
+      if (!usuarioRef.current) return; // sin nadie adentro es el ingreso normal
+      marcarSesionVencida(true);
+      setExpirada(true);
+    };
     window.addEventListener(EVENTO_SESION_EXPIRADA, expirar);
     return () => {
       vivo = false;
@@ -45,16 +55,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [intento]);
 
-  const entrar = useCallback(async (email: string, password: string) => {
-    const r = await authApi.login(email, password);
-    setUsuario(r.usuario);
+  const recibir = useCallback((u: UsuarioPublico) => {
+    const antes = usuarioRef.current;
+    // Entró otra persona: lo de la anterior se desmonta antes de abrir el paso al servidor.
+    if (antes && antes.id !== u.id) flushSync(() => setUsuario(null));
+    marcarSesionVencida(false);
+    setUsuario(u);
+    setExpirada(false);
+    if (antes?.id === u.id) window.dispatchEvent(new Event(EVENTO_SESION_RESTAURADA));
   }, []);
+
+  const entrar = useCallback(async (email: string, password: string) => recibir((await authApi.login(email, password)).usuario), [recibir]);
+
+  // Si se volvió a entrar desde otra pestaña, esta se entera al mirarla.
+  useEffect(() => {
+    if (!expirada) return;
+    const mirar = () => {
+      if (document.visibilityState === "visible") authApi.me().then(recibir, () => undefined);
+    };
+    document.addEventListener("visibilitychange", mirar);
+    window.addEventListener("focus", mirar);
+    return () => {
+      document.removeEventListener("visibilitychange", mirar);
+      window.removeEventListener("focus", mirar);
+    };
+  }, [expirada, recibir]);
 
   const salir = useCallback(async () => {
     try {
       await authApi.logout();
     } finally {
       setUsuario(null);
+      setExpirada(false);
     }
   }, []);
 
@@ -74,8 +106,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AuthCtxValue>(
-    () => ({ usuario, cargando, servicioCaido, reintentarSesion, entrar, salir, cambiarPassword, puedeEditar }),
-    [usuario, cargando, servicioCaido, reintentarSesion, entrar, salir, cambiarPassword, puedeEditar],
+    () => ({ usuario, cargando, servicioCaido, reintentarSesion, expirada, entrar, salir, cambiarPassword, puedeEditar }),
+    [usuario, cargando, servicioCaido, reintentarSesion, expirada, entrar, salir, cambiarPassword, puedeEditar],
   );
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

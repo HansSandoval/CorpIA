@@ -15,8 +15,10 @@
  * semana. `onMoverEntreDias` refleja el traspaso en la planilla semanal.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, TURNOS_BASE } from "@/api";
+import { api, NOTA_PROGRAMA_DIARIO_DEFECTO, SIN_GUARDAR, TURNOS_BASE, type ProgramaDiario } from "@/api";
+import { ApiError } from "@/api/client";
 import { ordenarPorHora } from "@/lib/programaDiario";
+import { fechaLarga } from "@/lib/semana";
 import { useAsync } from "@/lib/useAsync";
 import { useCampo } from "@/context/CampoProvider";
 
@@ -25,6 +27,12 @@ export interface TurnoEditor {
   horaInicio: string;
   bloques: string[];
 }
+
+/** Lo que se compara para saber si hay algo sin guardar. */
+const firmaDe = (turnos: TurnoEditor[], nota: string) =>
+  JSON.stringify([turnos.map((t) => [t.orden, t.horaInicio, [...t.bloques].sort()]), nota]);
+
+const versionDe = (p: ProgramaDiario) => p.actualizadoEn ?? (p.guardado ? undefined : SIN_GUARDAR);
 
 const turnosVacios = (): TurnoEditor[] =>
   TURNOS_BASE.map((horaInicio, orden) => ({ orden, horaInicio, bloques: [] }));
@@ -48,6 +56,18 @@ export function useProgramaDiario(
   const [guardando, setGuardando] = useState(false);
   const [generando, setGenerando] = useState(false);
   const [guardadoOk, setGuardadoOk] = useState<boolean | null>(null);
+  /** Otra persona guardó este día después de que se abrió: hay que cargar lo suyo antes de guardar. */
+  const [choco, setChoco] = useState(false);
+  /** Cómo quedó lo último cargado o guardado (null = todavía nada). */
+  const [firma, setFirma] = useState<string | null>(null);
+  const version = useRef<string | undefined>(undefined);
+  const sucio = !soloLectura && firma !== null && firmaDe(turnos, nota) !== firma;
+  const recibir = (p: ProgramaDiario) => {
+    version.current = versionDe(p);
+    setTurnos(p.turnos);
+    setNota(p.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO);
+    setFirma(firmaDe(p.turnos, p.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO));
+  };
   // Horas vigentes de los turnos, para pedir el automático y para rotular avisos.
   const turnosRef = useRef(turnos);
   turnosRef.current = turnos;
@@ -64,22 +84,27 @@ export function useProgramaDiario(
     if (!q.data) return;
     setAvisos([]);
     setGuardadoOk(null);
-    setNota(q.data.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO);
+    setChoco(false);
+    const dia = q.data;
+    recibir(dia);
     const inicial = bloquesPorSectorFechaRef.current?.(fecha);
-    if (q.data.guardado || !inicial || Object.keys(inicial).length === 0) {
-      setTurnos(q.data.turnos);
-      return;
-    }
+    if (dia.guardado || !inicial || Object.keys(inicial).length === 0) return;
+    let vivo = true;
     setGenerando(true);
-    const horas = q.data.turnos.map((t) => t.horaInicio);
+    const horas = dia.turnos.map((t) => t.horaInicio);
     api
       .programaDiarioAuto(campoId, { fecha, bloquesPorSector: inicial, horas })
       .then((res) => {
-        setTurnos(res.turnos.map((t) => ({ ...t, horaInicio: horas[t.orden] })));
+        if (!vivo) return;
+        // Es una propuesta, no un cambio de la persona: cerrar sin guardarla no pierde nada.
+        recibir({ ...dia, turnos: res.turnos.map((t) => ({ ...t, horaInicio: horas[t.orden] })) });
         setAvisos(res.avisos);
       })
-      .catch(() => setTurnos(q.data!.turnos))
-      .finally(() => setGenerando(false));
+      .catch(() => undefined)
+      .finally(() => vivo && setGenerando(false));
+    return () => {
+      vivo = false;
+    };
   }, [q.data, campoId, fecha]);
 
   /** Asigna `codigo` al turno `orden` (reemplaza lo que hubiera de ese sector). */
@@ -123,9 +148,10 @@ export function useProgramaDiario(
 
   /**
    * Saca un bloque de este día y lo manda al mismo turno (misma hora) del
-   * día `fechaDestino`. El día destino no tiene popover abierto, así que se
-   * guarda de una en el servidor; este día solo queda marcado localmente —
-   * como cualquier otra edición manual — hasta que se presione "guardar".
+   * día `fechaDestino`. Los dos días se guardan juntos en el servidor (o
+   * ninguno): si solo se guardara el destino y este se cerrara sin guardar, el
+   * bloque quedaría en los dos. Lo demás que se haya editado en este día se
+   * guarda también.
    *
    * Si el destino todavía no tiene programa propio guardado, no se puede
    * partir de sus turnos vacíos y ponerle solo el riego movido encima — eso
@@ -138,9 +164,8 @@ export function useProgramaDiario(
   const moverAOtroDia = useCallback(
     async (codigo: string, deOrden: number, fechaDestino: string, sectorDe: (c: string) => string) => {
       if (!fechaDestino || fechaDestino === fecha || soloLectura) return;
-      setTurnos((cur) =>
-        cur.map((t) => (t.orden === deOrden ? { ...t, bloques: t.bloques.filter((c) => c !== codigo) } : t)),
-      );
+      const destinoTexto = fechaLarga(fechaDestino);
+      setGuardando(true);
       try {
         const sector = sectorDe(codigo);
         const destino = await api.programaDiario(campoId, fechaDestino);
@@ -158,15 +183,28 @@ export function useProgramaDiario(
             ? { orden: t.orden, horaInicio: t.horaInicio, bloques: [...t.bloques.filter((c) => sectorDe(c) !== sector), codigo] }
             : { orden: t.orden, horaInicio: t.horaInicio, bloques: t.bloques },
         );
-        await api.guardarProgramaDiario(campoId, { fecha: fechaDestino, turnos: turnosDestino });
+        const turnosOrigen = turnosRef.current.map(({ orden, horaInicio, bloques }) => ({
+          orden,
+          horaInicio,
+          bloques: orden === deOrden ? bloques.filter((c) => c !== codigo) : bloques,
+        }));
+        const [origen] = await api.guardarProgramaDias(campoId, [
+          { fecha, turnos: turnosOrigen, nota, siVersion: version.current },
+          { fecha: fechaDestino, turnos: turnosDestino, siVersion: versionDe(destino) },
+        ]);
+        recibir(origen);
+        setGuardadoOk(true);
         onMoverEntreDiasRef.current?.(codigo, fecha, fechaDestino);
         const hora = turnosBase.find((t) => t.orden === deOrden)?.horaInicio ?? "";
-        setAvisos((a) => [...a, `${codigo} movido a ${fechaDestino}, mismo turno (${hora}).`]);
-      } catch {
-        setAvisos((a) => [...a, `No se pudo mover ${codigo} a ${fechaDestino} — reintenta.`]);
+        setAvisos((a) => [...a, `${codigo} movido al ${destinoTexto}, mismo turno (${hora}).`]);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) setChoco(true);
+        setAvisos((a) => [...a, `No se pudo mover ${codigo} al ${destinoTexto}: no cambió ninguno de los dos días.`]);
+      } finally {
+        setGuardando(false);
       }
     },
-    [campoId, fecha, soloLectura],
+    [campoId, fecha, nota, soloLectura],
   );
 
   /**
@@ -203,11 +241,12 @@ export function useProgramaDiario(
         fecha,
         turnos: turnos.map(({ orden, horaInicio, bloques }) => ({ orden, horaInicio, bloques })),
         nota,
+        siVersion: version.current,
       });
-      setTurnos(res.turnos);
-      setNota(res.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO);
+      recibir(res);
       setGuardadoOk(true);
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setChoco(true);
       setGuardadoOk(false);
     } finally {
       setGuardando(false);
@@ -243,6 +282,8 @@ export function useProgramaDiario(
     guardando,
     generando,
     guardadoOk,
+    sucio,
+    choco,
     asignarBloque,
     quitarBloque,
     moverBloque,

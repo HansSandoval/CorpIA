@@ -1,7 +1,8 @@
 /** Piezas compartidas de la hoja Turnos: estilos de tabla, celdas editables y el marco de los paneles. */
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, T, VELO } from "@/design/tokens";
+import { descartarCambios } from "@/lib/descartarCambios";
 
 export const th: CSSProperties = {
   fontFamily: FONT_MONO,
@@ -138,24 +139,35 @@ export function CeldaEditable({
 export function Panel({
   titulo,
   ancho = 980,
+  sucio = false,
   alCerrar,
   children,
   pie,
 }: {
   titulo: string;
   ancho?: number;
+  /** Hay cambios sin guardar: se pregunta antes de cerrar. */
+  sucio?: boolean;
   alCerrar: () => void;
   children: ReactNode;
   pie?: ReactNode;
 }) {
+  const cerrar = () => descartarCambios(sucio) && alCerrar();
+  const cerrarRef = useRef(cerrar);
+  cerrarRef.current = cerrar;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && alCerrar();
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Lo que se está escribiendo recién cuenta como cambio al salir del campo.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.setTimeout(() => cerrarRef.current(), 0);
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [alCerrar]);
+  }, []);
   return (
     <div
-      onClick={alCerrar}
+      onClick={cerrar}
       style={{ position: "fixed", inset: 0, background: VELO, display: "grid", placeItems: "center", zIndex: 60, padding: 16 }}
     >
       <div
@@ -184,7 +196,7 @@ export function Panel({
           }}
         >
           <div style={{ fontFamily: FONT_DISPLAY, fontSize: 14, fontWeight: 700, color: T.ink }}>{titulo}</div>
-          <button onClick={alCerrar} aria-label="Cerrar" style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
+          <button onClick={cerrar} aria-label="Cerrar" style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
             <X size={18} />
           </button>
         </header>

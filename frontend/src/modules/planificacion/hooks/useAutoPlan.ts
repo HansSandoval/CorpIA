@@ -16,8 +16,9 @@ export function useAutoPlan(params: {
   planesRef: React.MutableRefObject<Record<string, PlanSemana>>;
   guardarAhora: (lunes: string) => Promise<void>;
   actualizar: (lunes: string, mut: (p: PlanSemana) => PlanSemana) => void;
+  ofrecerDeshacer: (texto: string, antes: (PlanSemana | undefined)[]) => void;
 }) {
-  const { campoId, semanas, bloques, planesRef, guardarAhora, actualizar } = params;
+  const { campoId, semanas, bloques, planesRef, guardarAhora, actualizar, ofrecerDeshacer } = params;
   const clavesSemanas = semanas.map((s) => s.lunes).join(",");
 
   const [autoAbierto, setAutoAbierto] = useState(false);
@@ -34,11 +35,13 @@ export function useAutoPlan(params: {
   }, [clavesSemanas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const aplicarAuto = (rs: ResultadoSemana[], modo: "reemplazar" | "conservar") => {
+    const antes = rs.map((r) => planesRef.current[r.lunes]);
     for (const { lunes, res } of rs)
       actualizar(lunes, (p) => ({
         ...mergeAuto(p, res, modo, bloques),
         config: { modo: modoAuto, frecuenciaDias },
       }));
+    ofrecerDeshacer("Plan automático aplicado", antes);
     setConflicto(null);
     setAutoAbierto(false);
   };
@@ -84,6 +87,7 @@ export function useAutoPlan(params: {
    */
   const vaciarRango = () => {
     const idsSel = bloquesSel.size ? bloquesSel : null; // null = todos
+    const antes = semanas.map((s) => planesRef.current[s.lunes]);
     for (const s of semanas) {
       actualizar(s.lunes, (p) => {
         const horas = { ...p.horas };
@@ -116,6 +120,7 @@ export function useAutoPlan(params: {
         return { ...p, horas, origen, riegoLargoDia, anotaciones };
       });
     }
+    ofrecerDeshacer("Planificado borrado en el rango", antes);
     setAutoAbierto(false);
   };
 

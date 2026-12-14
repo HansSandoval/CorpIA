@@ -218,6 +218,12 @@ export const api = {
       ? conMock((mock) => mock.mockGuardarProgramaDiario(campoId, input), 0)
       : send("PUT", `/campos/${campoId}/programa-diario`, input);
   },
+  /** Varios días en una sola operación: o se guardan todos, o ninguno. */
+  guardarProgramaDias(campoId: string, dias: ProgramaDiarioInput[]): Promise<ProgramaDiario[]> {
+    return USE_MOCK
+      ? conMock((mock) => mock.mockGuardarProgramaDias(campoId, dias), 0)
+      : send("PUT", `/campos/${campoId}/programa-diario/dias`, { dias });
+  },
   programaDiarioAuto(campoId: string, req: ProgramaDiarioAutoRequest): Promise<ProgramaDiarioAutoResultado> {
     return USE_MOCK
       ? conMock((mock) => mock.mockProgramaDiarioAuto(campoId, req), 80)

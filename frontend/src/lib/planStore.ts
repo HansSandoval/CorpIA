@@ -24,6 +24,7 @@ export interface PlanGuardado {
   config: ConfigAuto;
   anotaciones: Record<string, AnotacionCelda>;
   horasDisponiblesPorSector?: Record<string, (number | null)[]>;
+  actualizadoEn?: string;
 }
 
 export interface EtoOverrides {
@@ -110,6 +111,7 @@ export interface TurnoGuardado {
 export interface ProgramaDiarioGuardado {
   turnos: TurnoGuardado[];
   nota: string | null;
+  actualizadoEn?: string;
 }
 
 export const leerProgramaDiario = (campoId: string, fecha: string): ProgramaDiarioGuardado | null => {
@@ -123,7 +125,7 @@ export const guardarProgramaDiario = (
   fecha: string,
   turnos: TurnoGuardado[],
   nota: string | null,
-): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { turnos, nota });
+): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { turnos, nota, actualizadoEn: new Date().toISOString() });
 
 // ---------------------------------------------------------------- fertilización
 /** Lo que se edita en Fertilización: aplicaciones propias y ajustes sobre lo importado del libro. */

@@ -19,6 +19,8 @@ import { Shell } from "@/layout/Shell";
 import { useAuth } from "@/context/AuthProvider";
 import { useCampo } from "@/context/CampoProvider";
 import { useAsync } from "@/lib/useAsync";
+import { ColaGuardado, ordenado } from "@/lib/colaGuardado";
+import { useReintentos } from "@/lib/useReintentos";
 import { isoHoy } from "@/lib/semana";
 import { avisarFalloDescarga } from "@/lib/falloDescarga";
 import {
@@ -63,6 +65,8 @@ export function Turnos() {
   const [mes, setMes] = useState(() => isoHoy().slice(0, 7));
   const [datos, setDatos] = useState<TurnosDatos | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Otra persona guardó antes: se cargó lo suyo y hay que avisarlo. */
+  const [aviso, setAviso] = useState<string | null>(null);
   const [panel, setPanel] = useState<null | "personas" | "reglas">(null);
   const [riegoEnEdicion, setRiegoEnEdicion] = useState<DiaTurnos | null>(null);
   const [verAvisos, setVerAvisos] = useState(false);
@@ -88,25 +92,45 @@ export function Turnos() {
   };
 
   const qd = useAsync(() => api.turnos(campoId), [campoId]);
+  const cola = useMemo(
+    () =>
+      new ColaGuardado<TurnosDatos>({
+        enviar: async (_clave, d, version) => (await api.guardarTurnos(campoId, { ...d, version })).version,
+        leer: async () => {
+          const d = await api.turnos(campoId);
+          return { dato: d.personas ? d : turnosIniciales(), version: d.version };
+        },
+        igual: (a, b) => ordenado({ ...a, version: undefined }) === ordenado({ ...b, version: undefined }),
+        alGuardar: () => setError(null),
+        alChocar: (_clave, d) => {
+          setDatos(d);
+          setUltimo(null);
+          setError(null);
+          setPanel(null); // sus datos son de antes del cambio ajeno
+          setAviso("Otra persona cambió los turnos mientras los editabas. Se cargó lo que guardó: revisa y repite tu último cambio.");
+        },
+        alFallar: () => setError("No se pudo guardar. Tu cambio sigue en pantalla y se reintenta solo."),
+      }),
+    [campoId],
+  );
+  useReintentos(cola);
   useEffect(() => {
-    if (qd.data) setDatos(qd.data.personas ? qd.data : turnosIniciales());
-  }, [qd.data]);
+    if (qd.data && cola.cargada("turnos", qd.data.version)) setDatos(qd.data.personas ? qd.data : turnosIniciales());
+  }, [qd.data, cola]);
   const rango = rangoCalculo(mes);
   const qr = useAsync(() => api.riegoTurnos(campoId, rango.desde, rango.hasta), [campoId, rango.desde, rango.hasta]);
 
   const res = useMemo<ResultadoTurnos | null>(() => (datos && qr.data ? calcularTurnos(mes, datos, qr.data) : null), [mes, datos, qr.data]);
 
-  /** Toda edición pasa por acá: se guarda completa y queda en el historial. */
+  /** Toda edición pasa por acá: se guarda completa, en orden y con versión, y queda en el historial. */
   const guardar = (cambiar: (d: TurnosDatos) => void, que: string) => {
     if (!datos || soloLectura) return;
     const nuevo = structuredClone(datos);
     cambiar(nuevo);
     nuevo.cambios = [{ en: new Date().toISOString(), por: usuario?.nombre ?? "—", que }, ...nuevo.cambios].slice(0, 300);
     setDatos(nuevo);
-    api.guardarTurnos(campoId, nuevo).then(
-      () => setError(null),
-      () => setError("No se pudo guardar — reintenta."),
-    );
+    setAviso(null);
+    void cola.guardar("turnos", nuevo);
   };
 
   /** Quién hace cada turno (undefined = automático, [] = nadie); varios cambios, un solo guardado. */
@@ -270,6 +294,14 @@ export function Turnos() {
       {error && (
         <div role="alert" style={{ marginBottom: 10, fontFamily: FONT_SANS, fontSize: 12, color: T.alert }}>
           {error}
+        </div>
+      )}
+      {aviso && (
+        <div role="alert" style={{ marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: T.soilSoft, color: T.soil, borderRadius: 4, padding: "8px 12px", fontFamily: FONT_SANS, fontSize: 12.5 }}>
+          <span>{aviso}</span>
+          <button onClick={() => setAviso(null)} aria-label="Cerrar aviso" style={{ border: "none", background: "none", cursor: "pointer", color: T.soil, padding: 4, display: "grid" }}>
+            <X size={15} />
+          </button>
         </div>
       )}
       {(qd.error || qr.error) && (
@@ -828,14 +860,17 @@ function EditorRiego({
   alCerrar: () => void;
   alGuardar: (v: { inicio: number; fin: number } | null | undefined) => void;
 }) {
-  const [ini, setIni] = useState(dia.riego.inicio != null ? aHora(dia.riego.inicio) : "08:00");
-  const [fin, setFin] = useState(dia.riego.fin != null ? aHora(dia.riego.fin) : "17:00");
+  const ini0 = dia.riego.inicio != null ? aHora(dia.riego.inicio) : "08:00";
+  const fin0 = dia.riego.fin != null ? aHora(dia.riego.fin) : "17:00";
+  const [ini, setIni] = useState(ini0);
+  const [fin, setFin] = useState(fin0);
   const v = riegoDesdeHoras(ini, fin);
   const n = Number(dia.fecha.slice(8));
   return (
     <Panel
       titulo={`Riego del ${n} ${LETRA_DIA[diaSemana(dia.fecha)]}`}
       ancho={420}
+      sucio={ini !== ini0 || fin !== fin0}
       alCerrar={alCerrar}
       pie={
         <>

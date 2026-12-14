@@ -38,6 +38,7 @@ const sesion: AuthCtxValue = {
   cargando: false,
   servicioCaido: false,
   reintentarSesion: () => {},
+  expirada: false,
   entrar: async () => {},
   salir: async () => {},
   cambiarPassword: async () => {},

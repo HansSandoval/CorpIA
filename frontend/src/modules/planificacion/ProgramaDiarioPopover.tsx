@@ -30,6 +30,7 @@ import { useProgramaDiario, type TurnoEditor } from "./hooks/useProgramaDiario";
 import { useCampo } from "@/context/CampoProvider";
 import { useEsMovil } from "@/lib/usePantalla";
 import { avisarFalloDescarga } from "@/lib/falloDescarga";
+import { descartarCambios } from "@/lib/descartarCambios";
 
 type Arrastre = { codigo: string; sector: string; orden: number };
 
@@ -56,6 +57,7 @@ export function ProgramaDiarioPopover({
 }) {
   const pd = useProgramaDiario(campoId, fecha, bloquesPorSectorFecha, onMoverEntreDias);
   const { soloLectura } = useCampo();
+  const cerrar = () => descartarCambios(pd.sucio) && onCerrar();
   const [autoAbierto, setAutoAbierto] = useState(false);
   const [descargarAbierto, setDescargarAbierto] = useState(false);
   const [logoSrc, setLogoSrc] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export function ProgramaDiarioPopover({
   return (
     <div
       style={esMovil ? { ...overlay, padding: 8 } : overlay}
-      onClick={onCerrar}
+      onClick={cerrar}
       onDragOver={(e) => {
         if (arrastrando) e.preventDefault();
       }}
@@ -112,7 +114,7 @@ export function ProgramaDiarioPopover({
               L/s por turno
             </div>
           </div>
-          <button onClick={onCerrar} style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
+          <button onClick={cerrar} aria-label="Cerrar" style={{ border: "none", background: "none", cursor: "pointer", color: T.muted }}>
             <X size={18} />
           </button>
         </header>
@@ -214,7 +216,7 @@ export function ProgramaDiarioPopover({
           </div>
           {!soloLectura && <button
             onClick={() => void pd.guardar()}
-            disabled={pd.guardando}
+            disabled={pd.guardando || pd.choco}
             style={{
               fontFamily: FONT_MONO,
               fontSize: 11,
@@ -224,13 +226,20 @@ export function ProgramaDiarioPopover({
               border: "none",
               borderRadius: 3,
               padding: "7px 14px",
-              cursor: pd.guardando ? "default" : "pointer",
+              cursor: pd.guardando || pd.choco ? "default" : "pointer",
+              opacity: pd.choco ? 0.5 : 1,
             }}
           >
-            {pd.guardando ? "guardando…" : pd.guardadoOk === false ? "reintentar" : "guardar"}
+            {pd.guardando ? "guardando…" : pd.guardadoOk === false && !pd.choco ? "reintentar" : "guardar"}
           </button>}
         </div>
 
+        {pd.choco && (
+          <div role="alert" style={{ flexShrink: 0, margin: "10px 16px 0", padding: "8px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", background: T.soilSoft, color: T.soil, borderRadius: 4, fontFamily: FONT_SANS, fontSize: 12.5 }}>
+            Otra persona cambió la programación mientras la editabas. Carga lo que guardó y repite tus cambios.
+            <GhostButton onClick={pd.recargar}>cargar lo guardado</GhostButton>
+          </div>
+        )}
         {pd.avisos.length > 0 && (
           <div style={{ flexShrink: 0, margin: "10px 16px 0", padding: "8px 12px", background: "#FFF8E1", border: "1px solid #F0D98C", borderRadius: 4 }}>
             {pd.avisos.map((a, i) => (
@@ -451,7 +460,7 @@ export function ProgramaDiarioPopover({
         </div>
 
         <footer style={{ ...foot, justifyContent: "flex-end" }}>
-          <GhostButton onClick={onCerrar}>cerrar</GhostButton>
+          <GhostButton onClick={cerrar}>cerrar</GhostButton>
         </footer>
       </div>
 

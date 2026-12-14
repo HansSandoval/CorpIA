@@ -1,5 +1,5 @@
 import { LazyMotion, domAnimation } from "motion/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FONT_IMPORT_URL, FONT_SANS, T } from "@/design/tokens";
 import { CampoProvider, useCampo } from "@/context/CampoProvider";
 import { AuthProvider, useAuth } from "@/context/AuthProvider";
@@ -14,7 +14,7 @@ import { Usuarios } from "@/modules/usuarios/Usuarios";
 import { AyudaProvider } from "@/context/ayuda";
 import { Recorrido } from "@/design/Recorrido";
 import { PASOS_AYUDA } from "@/lib/ayuda";
-import { CambioObligatorio, Cargando, Login, Restablecer, ServicioCaido } from "@/modules/auth/PantallasAuth";
+import { CambioObligatorio, Cargando, Login, Restablecer, ServicioCaido, SesionVencida } from "@/modules/auth/PantallasAuth";
 
 function Contenido({ modulo }: { modulo: ModuloId }) {
   const { campoId, cargando } = useCampo();
@@ -61,7 +61,12 @@ function tokenRestablecer(): string | null {
 }
 
 function Puerta() {
-  const { usuario, cargando, servicioCaido, reintentarSesion } = useAuth();
+  const { usuario, cargando, servicioCaido, reintentarSesion, expirada } = useAuth();
+  const app = useRef<HTMLDivElement>(null);
+  // Con la sesión vencida la app sigue montada detrás, pero no se puede tocar ni llegar con el teclado.
+  useEffect(() => {
+    if (app.current) app.current.inert = expirada;
+  }, [expirada]);
   const [token, setToken] = useState(tokenRestablecer);
 
   if (token) {
@@ -78,11 +83,19 @@ function Puerta() {
   if (cargando) return <Cargando />;
   if (servicioCaido && !usuario) return <ServicioCaido alReintentar={reintentarSesion} />;
   if (!usuario) return <Login />;
-  if (usuario.debeCambiarPassword) return <CambioObligatorio />;
   return (
-    <CampoProvider key={usuario.id}>
-      <Layout />
-    </CampoProvider>
+    <>
+      <div ref={app} style={{ display: "contents" }}>
+        {usuario.debeCambiarPassword ? (
+          <CambioObligatorio />
+        ) : (
+          <CampoProvider key={usuario.id}>
+            <Layout />
+          </CampoProvider>
+        )}
+      </div>
+      {expirada && <SesionVencida />}
+    </>
   );
 }
 

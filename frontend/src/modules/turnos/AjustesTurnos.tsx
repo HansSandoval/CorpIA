@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import type { TurnosCambio, TurnosFestivo, TurnosPersona, TurnosReglas } from "@/api";
 import { FONT_MONO, FONT_SANS, T } from "@/design/tokens";
 import { REGLAS_INICIALES } from "@/lib/turnos";
+import { descartarCambios } from "@/lib/descartarCambios";
 import { Boton, Panel, campoTexto, leerDecimal, leerNum, num, th } from "./comun";
 
 const tdA: React.CSSProperties = { padding: "4px 5px", borderBottom: `1px solid ${T.lineSoft}`, verticalAlign: "middle" };
@@ -49,10 +50,11 @@ export function PanelPersonas({
     <Panel
       titulo="Personas"
       ancho={1080}
+      sucio={sucio}
       alCerrar={alCerrar}
       pie={
         <>
-          <Boton onClick={alCerrar}>cerrar</Boton>
+          <Boton onClick={() => descartarCambios(sucio) && alCerrar()}>cerrar</Boton>
           {!soloLectura && (
             <Boton
               tono="principal"
@@ -288,10 +290,11 @@ export function PanelReglas({
     <Panel
       titulo="Reglas"
       ancho={900}
+      sucio={reglasSucias || festSucios}
       alCerrar={alCerrar}
       pie={
         <>
-          <Boton onClick={alCerrar}>cerrar</Boton>
+          <Boton onClick={() => descartarCambios(reglasSucias || festSucios) && alCerrar()}>cerrar</Boton>
           {!soloLectura && (
             <Boton tono="principal" disabled={!reglasSucias && !festSucios} onClick={guardar}>
               guardar
@@ -329,6 +332,7 @@ export function PanelReglas({
               <button
                 key={v.desde}
                 onClick={() => {
+                  if (v.desde === elegida || !descartarCambios(reglasSucias)) return;
                   setElegida(v.desde);
                   setBorrador({ ...v });
                 }}

@@ -12,6 +12,7 @@ import { simularHoras } from "@/lib/simuladorRiego";
 import { construirSeccionRiego } from "@/lib/seccionRiego";
 import { construirSeccionClima } from "@/lib/seccionClima";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
+import { ApiError } from "./client";
 import { armarTurnos, generarProgramaDiario, horasDelDia } from "@/lib/programaDiario";
 import { PRODUCTOS_FERT } from "@/lib/fertilizacion";
 import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_BASE, zonaDe } from "./types";
@@ -523,6 +524,11 @@ function riegoLargoDiaSemana(campoId: string, dias: string[]): Record<string, nu
   return out;
 }
 
+/** Igual que el servidor: si otra pestaña guardó después de lo que se leyó, 409. */
+export function exigirVersionMock(actual: string | undefined, siVersion: string | undefined): void {
+  if (actual && siVersion && actual !== siVersion) throw new ApiError(409, "Cambió desde que se cargó.");
+}
+
 // ------------------------------------------------------------------ plan semana
 export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana {
   const prefill = mockSemanaDatos(lunesIso);
@@ -545,6 +551,7 @@ export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana
       anotaciones: guardado.anotaciones ?? {},
       horasDisponiblesPorSector: completar(SECTORES, guardado.horasDisponiblesPorSector, {}),
       guardado: true,
+      actualizadoEn: guardado.actualizadoEn,
     };
   }
 
@@ -566,7 +573,9 @@ export function mockPlanSemana(campoId = CAMPO_ID, lunesIso: string): PlanSemana
 
 export function mockGuardarPlan(campoId = CAMPO_ID, input: PlanSemanaInput): PlanSemana {
   const { lunes } = semanaDe(input.lunes);
+  exigirVersionMock(leerPlan(campoId, lunes)?.actualizadoEn, input.siVersion);
   const plan: PlanGuardado = {
+    actualizadoEn: new Date().toISOString(),
     et0: input.et0,
     et0Real: input.et0Real,
     lluvia: input.lluvia,
@@ -818,14 +827,21 @@ export function mockProgramaDiario(campoId = CAMPO_ID, fecha: string): ProgramaD
     })),
     guardado: guardado != null,
     nota: guardado?.nota ?? NOTA_PROGRAMA_DIARIO_DEFECTO,
+    actualizadoEn: guardado?.actualizadoEn,
   };
+}
+
+export function mockGuardarProgramaDias(campoId = CAMPO_ID, dias: ProgramaDiarioInput[]): ProgramaDiario[] {
+  for (const d of dias) exigirVersionMock(leerProgramaDiario(campoId, d.fecha)?.actualizadoEn, d.siVersion);
+  return dias.map((d) => mockGuardarProgramaDiario(campoId, { ...d, siVersion: undefined }));
 }
 
 export function mockGuardarProgramaDiario(campoId = CAMPO_ID, input: ProgramaDiarioInput): ProgramaDiario {
   const previo = leerProgramaDiario(campoId, input.fecha);
+  exigirVersionMock(previo?.actualizadoEn, input.siVersion);
   const armados = armarTurnos(horasDelDia(previo?.turnos ?? []), input.turnos);
   const turnos = armados.filter((t) => t.bloques.length > 0 || t.horaInicio !== TURNOS_BASE[t.orden]);
-  guardarProgramaDiario(campoId, input.fecha, turnos, input.nota ?? null);
+  guardarProgramaDiario(campoId, input.fecha, turnos, input.nota ?? previo?.nota ?? null);
   return mockProgramaDiario(campoId, input.fecha);
 }
 

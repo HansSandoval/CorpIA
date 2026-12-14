@@ -9,7 +9,7 @@
  * arma el JSX. Ver PLANIFICACION_DISEÑO.md §7.
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, ChevronLeft, ChevronRight, Droplet, LineChart, Users, Wand2 } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, Droplet, LineChart, Undo2, Users, Wand2 } from "lucide-react";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, toneReposicion, VELO } from "@/design/tokens";
 import { CodigoBloque, GhostButton } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
@@ -471,6 +471,11 @@ export function GrillaSemanas({
             <option value="sobre">Sobre meta</option>
           </select>
 
+          {!soloLectura && (
+            <BtnAccion onClick={() => plan.deshacerUltimo?.()} disabled={!plan.deshacerUltimo}>
+              <Undo2 size={13} /> Deshacer
+            </BtnAccion>
+          )}
           {!soloLectura && <div style={{ position: "relative" }}>
             <BtnAccion onClick={() => setAutoAbierto((v) => !v)} activo={autoAbierto}>
               <Wand2 size={13} /> Planificar automático
@@ -1021,16 +1026,23 @@ export function GrillaSemanas({
           x={menuSemana.x}
           y={menuSemana.y}
           onCopiar={() => {
-            void plan.copiarSemanaAnterior(menuSemana.lunes);
+            const s = semanaDe(menuSemana.lunes);
             setMenuSemana(null);
+            if (window.confirm(`¿Copiar la semana ${moverSemana(s, -1).numero} en la ${s.numero}? Se reemplazan las horas de la semana ${s.numero}.`))
+              void plan.copiarSemanaAnterior(s.lunes);
           }}
           onVaciar={() => {
-            plan.vaciarSemana(menuSemana.lunes);
+            const s = semanaDe(menuSemana.lunes);
             setMenuSemana(null);
+            if (window.confirm(`¿Vaciar la semana ${s.numero}? Se borran sus horas, el riego largo y las notas.`)) plan.vaciarSemana(s.lunes);
           }}
           onRepetir={(n) => {
-            void plan.repetirAdelante(menuSemana.lunes, n);
+            const s = semanaDe(menuSemana.lunes);
             setMenuSemana(null);
+            const [a, b] = [moverSemana(s, 1).numero, moverSemana(s, n).numero];
+            const donde = n === 1 ? `la semana siguiente (${a})` : `las ${n} semanas siguientes (${a} a ${b})`;
+            if (window.confirm(`¿Repetir la semana ${s.numero} en ${donde}? Se reemplaza todo lo que tengan: horas, riego largo y notas.`))
+              void plan.repetirAdelante(s.lunes, n);
           }}
           onExportar={() => {
             plan.exportarCsv(menuSemana.lunes);
@@ -1163,14 +1175,17 @@ function BtnAccion({
   onClick,
   children,
   activo,
+  disabled,
 }: {
   onClick: () => void;
   children: React.ReactNode;
   activo?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       onClick={onClick}
+      disabled={disabled}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -1183,7 +1198,8 @@ function BtnAccion({
         border: `1px solid ${activo ? T.crop : T.line}`,
         borderRadius: 3,
         padding: "5px 10px",
-        cursor: "pointer",
+        cursor: disabled ? "default" : "pointer",
+        opacity: disabled ? 0.45 : 1,
       }}
     >
       {children}
@@ -1469,9 +1485,9 @@ function AutoPopover({
                   color: T.ink,
                 }}
               >
-                ¿Eliminar todo lo planificado del {rango.desde.slice(5)} al {rango.hasta.slice(5)} para
+                ¿Eliminar todo lo planificado del {fechaLarga(rango.desde)} al {fechaLarga(rango.hasta)} para
                 {bloquesSel.size ? ` ${bloquesSel.size} bloque${bloquesSel.size === 1 ? "" : "s"}` : " todos los bloques"}?
-                No pisa riegos ya registrados, pero esto no se puede deshacer.
+                Los riegos ya registrados no se tocan.
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button
                     onClick={() => setConfirmarVaciar(false)}
