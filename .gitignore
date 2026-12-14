@@ -13,7 +13,6 @@ dist-ssr/
 *.log
 .vscode/
 .idea/
-.claude/
 
 # build artifacts
 *.tsbuildinfo

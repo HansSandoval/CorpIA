@@ -2,7 +2,7 @@
  * Crea el primer administrador (o recupera el acceso de uno existente). Los demás usuarios se
  * crean desde la pantalla "Usuarios" de la app.
  *
- *   npm run crear-admin -- --email hanssandovalb@gmail.com --nombre "Hans Sandoval"
+ *   npm run crear-admin -- --email correo@dominio.cl --nombre "Nombre Apellido"
  *
  * No hay clave inicial: el script imprime UN enlace de un solo uso (vale 72 h) con el que la
  * persona elige su contraseña. Si el correo ya existe lo deja como admin activo y le restablece

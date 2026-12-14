@@ -88,7 +88,7 @@ cuando llegue esa parte en Fase 2.
 
 ---
 
-## 1. Alcance de esta fase (lo que Claude Code construye ahora)
+## 1. Alcance de esta fase (lo que se construye ahora)
 
 ### Incluido
 

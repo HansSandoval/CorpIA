@@ -117,7 +117,7 @@ Conclusión: con ~6 M de filas y 20 campos el uso real sigue dentro de la meta (
 ## 5. Antes de desplegar (checklist)
 
 - [x] Base `riego` migrada (respaldo previo en `backups/`; la base existía sin historial de migraciones, se marcó `init` como aplicada tras verificar que la estructura coincidía, y se ensayó primero en una copia). Datos intactos: 32 semanas planificadas, 5.455 celdas, 2 programas diarios, 5.112 registros de riego.
-- [x] Admin `hanssandovalb@gmail.com` creado (entonces con clave inicial; desde 2026-10-16 ya no existe ninguna clave inicial: las cuentas nuevas eligen su contraseña con un enlace de un solo uso).
+- [x] Administrador inicial creado (entonces con clave inicial; desde 2026-10-16 ya no existe ninguna clave inicial: las cuentas nuevas eligen su contraseña con un enlace de un solo uso).
 - [ ] `JWT_SECRET` random en producción; HTTPS delante; `COOKIE_SECURE=true`.
 - [ ] SMTP configurado (`SMTP_*`, `APP_URL`) para recuperación y bienvenida.
 - [ ] Respaldo diario de Postgres.

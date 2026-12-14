@@ -20,4 +20,3 @@ backend/prisma/seed-data.json
 backend/test/fixtures/
 *.png
 *.svg
-CLAUDE.md
