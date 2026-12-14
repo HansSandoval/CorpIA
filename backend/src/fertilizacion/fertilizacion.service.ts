@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { createHash } from "node:crypto";
 import * as XLSX from "xlsx";
 import { PrismaService } from "../prisma/prisma.service";
 import type {
@@ -13,8 +14,9 @@ import type {
   Fertilizacion,
   ResultadoImportacionFert,
 } from "../contracts";
+import { nombreDeArchivo } from "../informe-icc/informe-icc.service";
 import { tamanoDescomprimidoZip } from "../informe-icc/lector-xls";
-import { ErrorLibro, leerLibroFertilizacion, PRODUCTOS_BASE } from "./libro.logic";
+import { ErrorLibro, leerLibroFertilizacion, PRODUCTOS_BASE, rangoTemporada } from "./libro.logic";
 import { esUuid, mesDe, riegoIccDe, temporadaDe } from "./fertilizacion.logic";
 
 /** Lo que entrega multer: el archivo entero en memoria (nunca toca el disco). */
@@ -270,10 +272,11 @@ export class FertilizacionService {
 
   /**
    * Importa el libro de fertilización. Se puede repetir: los productos se reconocen por su
-   * clave, los aplicadores por su nombre, las aplicaciones del libro se reemplazan enteras y lo
-   * registrado en la app no se toca. Una cuenta ya corregida a mano no se pisa.
+   * clave, los aplicadores por su nombre, las aplicaciones del libro se reemplazan (solo las de SU
+   * temporada: las de años anteriores quedan) y lo registrado en la app no se toca. El archivo
+   * original se guarda en `fert_carga`. Una cuenta ya corregida a mano no se pisa.
    */
-  async importarLibro(campoId: string, archivo: ArchivoSubido | undefined): Promise<ResultadoImportacionFert> {
+  async importarLibro(campoId: string, archivo: ArchivoSubido | undefined, usuarioId: string | null = null): Promise<ResultadoImportacionFert> {
     if (!archivo?.buffer?.length) throw new BadRequestException("Falta el archivo del libro.");
     const contenido = archivo.buffer;
     if (contenido.length < 4 || !contenido.subarray(0, 4).equals(MAGIC_ZIP)) {
@@ -354,8 +357,11 @@ export class FertilizacionService {
         }
       }
 
-      // Aplicaciones del libro: se reemplazan enteras.
-      await tx.fertAplicacion.deleteMany({ where: { campoId: campo, origen: "libro" } });
+      // Aplicaciones del libro: se reemplazan las de la temporada que trae este libro.
+      const temporada = rangoTemporada(libro.anioInicio);
+      const { count: reemplazadas } = await tx.fertAplicacion.deleteMany({
+        where: { campoId: campo, origen: "libro", mes: { gte: aDia(temporada.desde), lt: aDia(temporada.hasta) } },
+      });
       const filas = libro.aplicaciones.flatMap((a) => {
         const bloqueId = bloqueDe(a.bloque);
         const productoId = productoDe.get(a.producto);
@@ -375,6 +381,22 @@ export class FertilizacionService {
         ];
       });
       if (filas.length) await tx.fertAplicacion.createMany({ data: filas });
+
+      const sha256 = createHash("sha256").update(contenido).digest("hex");
+      const carga = { aplicaciones: filas.length, reemplazadas, usuarioId, creadoEn: new Date() };
+      await tx.fertCarga.upsert({
+        where: { campoId_sha256: { campoId: campo, sha256 } },
+        create: {
+          ...carga,
+          campoId: campo,
+          sha256,
+          nombreArchivo: nombreDeArchivo(archivo.originalname),
+          tamanoBytes: contenido.length,
+          archivo: contenido,
+          anioInicio: libro.anioInicio,
+        },
+        update: carga,
+      });
 
       return { aplicaciones: filas.length, dosis, productos: productosNuevos, aplicadores: aplicadoresNuevos, sinBloque: [...sinBloque].sort() };
     }, TRANSACCION);

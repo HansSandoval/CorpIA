@@ -74,6 +74,7 @@ model Campo {
   fertAplicadores     FertAplicador[]
   fertPrograma        FertPrograma[]
   fertAplicaciones    FertAplicacion[]
+  fertCargas          FertCarga[]
   turnos              TurnosCampo?
 
   @@map("campos")
@@ -110,6 +111,7 @@ model Usuario {
   auditoria          Auditoria[]
   cargasIcc          IccCarga[]
   fertAplicaciones   FertAplicacion[]
+  fertCargas         FertCarga[]
 
   @@index([rol, activo])
   @@map("usuarios")
@@ -769,6 +771,32 @@ model FertAplicacion {
   @@index([aplicadorId])
   @@index([usuarioId])
   @@map("fert_aplicacion")
+}
+
+/// Cada libro de fertilización importado, con el archivo original: permite rehacer una
+/// importación. El mismo archivo subido de nuevo no se guarda dos veces (sha256).
+model FertCarga {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId       String   @map("campo_id") @db.Uuid
+  nombreArchivo String   @map("nombre_archivo") @db.VarChar(255)
+  sha256        String   @db.Char(64)
+  tamanoBytes   Int      @map("tamano_bytes")
+  archivo       Bytes
+  /// Año en que parte la temporada del libro (septiembre).
+  anioInicio    Int      @map("anio_inicio") @db.SmallInt
+  aplicaciones  Int
+  /// Aplicaciones de una importación anterior de la misma temporada que esta reemplazó.
+  reemplazadas  Int
+  usuarioId     String?  @map("usuario_id") @db.Uuid
+  creadoEn      DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campo   Campo    @relation(fields: [campoId], references: [id], onDelete: Cascade)
+  usuario Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+
+  @@unique([campoId, sha256])
+  @@index([campoId, creadoEn])
+  @@index([usuarioId])
+  @@map("fert_carga")
 }
 
 /// Turnos del personal de riego de un campo: personas, reglas, festivos, lo

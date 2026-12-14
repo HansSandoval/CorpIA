@@ -88,6 +88,11 @@ export interface LibroFertilizacion {
   aplicaciones: AplicacionLibro[];
 }
 
+/** Meses que abarca la temporada del libro: de septiembre a agosto. `hasta` queda fuera. */
+export function rangoTemporada(anioInicio: number): { desde: string; hasta: string } {
+  return { desde: `${anioInicio}-09-01`, hasta: `${anioInicio + 1}-09-01` };
+}
+
 export class ErrorLibro extends Error {}
 
 const valor = (ws: XLSX.WorkSheet, r: number, c: number): unknown => ws[XLSX.utils.encode_cell({ r, c })]?.v;

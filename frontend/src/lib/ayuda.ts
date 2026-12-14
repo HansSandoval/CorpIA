@@ -182,7 +182,7 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
       abrir: "fert-tab-ajustes",
       ancla: "fert-libro",
       explicacion:
-        "Se sube el libro en Excel y la app toma el programa, los productos, los aplicadores, las cuentas y lo ya aplicado. Si se vuelve a subir, reemplaza solo lo que vino del libro: lo anotado en la app no se toca. Lo puede hacer el administrador.",
+        "Se sube el libro en Excel y la app toma el programa, los productos, los aplicadores, las cuentas y lo ya aplicado. Si se vuelve a subir, reemplaza solo lo que vino del libro en esa temporada: las temporadas anteriores y lo anotado en la app no se tocan. Lo puede hacer el administrador.",
     },
     {
       titulo: "Productos",

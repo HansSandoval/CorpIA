@@ -80,7 +80,11 @@ export class FertilizacionController {
   @UseGuards(AutenticadoGuard)
   @Roles("admin", "admin_campo")
   @UseInterceptors(FileInterceptor("archivo", { limits: { fileSize: TAMANO_MAXIMO, files: 1 } }))
-  importarLibro(@Param("campoId") campoId: string, @UploadedFile() archivo: ArchivoSubido | undefined) {
-    return this.fert.importarLibro(campoId, archivo);
+  importarLibro(
+    @Param("campoId") campoId: string,
+    @UploadedFile() archivo: ArchivoSubido | undefined,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
+    return this.fert.importarLibro(campoId, archivo, usuario?.id ?? null);
   }
 }

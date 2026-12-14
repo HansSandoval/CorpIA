@@ -1182,7 +1182,7 @@ function useImportarLibro(campoId: string, vacio: boolean, alImportar: (f: Fert)
 
   const subir = async (archivo: File | undefined) => {
     if (!archivo) return;
-    if (!vacio && !window.confirm("Se reemplaza lo importado antes del libro (lo anotado en la app se conserva). ¿Seguir?")) return;
+    if (!vacio && !window.confirm("Se reemplaza lo importado del libro en esa misma temporada (las anteriores y lo anotado en la app se conservan). ¿Seguir?")) return;
     setSubiendo(true);
     setError(null);
     setResultado(null);
