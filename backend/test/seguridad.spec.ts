@@ -187,9 +187,17 @@ describe("Seguridad", () => {
       await enviar({ destinatarios: ["a@b.cl"], lunes: "mañana" }).expect(400);
     });
 
+    it("a un correo ajeno a la app y a la empresa → 400 y no sale ningún correo", async () => {
+      const antes = db.bitacora.filter((b) => b.accion === "resumen_enviado").length;
+      const res = await enviar({ destinatarios: ["general@test.cl", "externo@gmail.com"] }).expect(400);
+      expect(res.body.message).toContain("externo@gmail.com");
+      expect(res.body.message).not.toContain("general@test.cl");
+      expect(db.bitacora.filter((b) => b.accion === "resumen_enviado").length).toBe(antes);
+    });
+
     it("cada envío queda en la bitácora", async () => {
       const antes = db.bitacora.filter((b) => b.accion === "resumen_enviado").length;
-      await enviar({ destinatarios: ["gerencia@test.cl"] }).expect(200);
+      await enviar({ destinatarios: ["general@test.cl"] }).expect(200);
       await new Promise((r) => setTimeout(r, 10)); // la bitácora se escribe sin bloquear la respuesta
       expect(db.bitacora.filter((b) => b.accion === "resumen_enviado").length).toBe(antes + 1);
     });
@@ -202,9 +210,9 @@ describe("Seguridad", () => {
         const c = await entrar(otra, "auditor@test.cl");
         const limite = Number(process.env.RESUMEN_ENVIOS_10MIN);
         for (let i = 0; i < limite; i++) {
-          await request(otra.getHttpServer()).post(ENVIAR).set("Cookie", c).set("x-corpia", "1").send({ destinatarios: ["a@b.cl"] }).expect(200);
+          await request(otra.getHttpServer()).post(ENVIAR).set("Cookie", c).set("x-corpia", "1").send({ destinatarios: ["general@test.cl"] }).expect(200);
         }
-        await request(otra.getHttpServer()).post(ENVIAR).set("Cookie", c).set("x-corpia", "1").send({ destinatarios: ["a@b.cl"] }).expect(429);
+        await request(otra.getHttpServer()).post(ENVIAR).set("Cookie", c).set("x-corpia", "1").send({ destinatarios: ["general@test.cl"] }).expect(429);
       } finally {
         await otra.close();
       }

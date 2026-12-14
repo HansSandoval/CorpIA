@@ -1,11 +1,13 @@
-import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { FUENTE_DATOS, type FuenteDatos } from "../datos/fuente-datos";
 import { CorreoService } from "../correo/correo.service";
 import { AuditoriaService } from "../auditoria/auditoria.service";
+import { PrismaService } from "../prisma/prisma.service";
 import { hoyLocal, lunesDe, numeroSemanaIso, sumarDias } from "../lib/fecha";
 import type { EnviarResumenResultado, ResumenEjecutivo, SeccionResumen } from "../contracts";
 import { SECCIONES_RESUMEN, type ContextoResumen, type ProveedorSeccion } from "./seccion";
 import { CID_LOGO, correoResumen } from "./resumen-correo";
+import { destinatariosAjenos, dominiosPermitidos } from "./destinatarios.logic";
 
 /**
  * Resumen ejecutivo de un campo para una semana: junta las secciones de
@@ -21,6 +23,7 @@ export class ResumenEjecutivoService {
     @Inject(FUENTE_DATOS) private readonly fuente: FuenteDatos,
     private readonly correo: CorreoService,
     private readonly auditoria: AuditoriaService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async construir(campoId: string, lunesPedido?: string): Promise<ResumenEjecutivo> {
@@ -62,6 +65,13 @@ export class ResumenEjecutivoService {
     lunes: string | undefined,
     quien: { usuarioId: string; ip: string | null },
   ): Promise<EnviarResumenResultado> {
+    const usuarios = await this.prisma.usuario.findMany({ where: { activo: true }, select: { email: true, activo: true } });
+    const ajenos = destinatariosAjenos(destinatarios, usuarios, dominiosPermitidos());
+    if (ajenos.length) {
+      throw new BadRequestException(
+        `Solo se puede enviar a usuarios de la app o a correos de la empresa. No permitido: ${ajenos.join(", ")}.`,
+      );
+    }
     const resumen = await this.construir(campoId, lunes);
     const { asunto, texto, html } = correoResumen(resumen, this.correo.appUrl);
     const logo = this.correo.logoAdjunto(CID_LOGO);

@@ -182,7 +182,7 @@ describe("Auth, roles y usuarios (Prisma en memoria)", () => {
         .post(`/campos/${CAMPO_CODIGO}/resumen/ejecutivo/enviar`)
         .set("Cookie", c)
         .set("x-corpia", "1")
-        .send({ destinatarios: ["gerencia@test.cl"] })
+        .send({ destinatarios: ["general@test.cl"] })
         .expect(200);
       expect(res.body).toEqual({ enviados: 0, smtpConfigurado: false });
     });

@@ -246,7 +246,7 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
     it("POST enviar: 200; sin SMTP informa que no se envió", async () => {
       const res = await api()
         .post(`/campos/${CAMPO}/resumen/ejecutivo/enviar`)
-        .send({ destinatarios: ["Gerencia@Test.cl", "gerencia@test.cl"] })
+        .send({ destinatarios: ["Admin@Test.cl", "admin@test.cl"] })
         .expect(200);
       expect(res.body).toEqual({ enviados: 0, smtpConfigurado: false });
     });

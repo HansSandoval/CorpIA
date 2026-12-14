@@ -24,8 +24,8 @@ export class ResumenController {
 
   /**
    * Enviar el resumen por correo. Lo puede hacer cualquier rol que ve el campo
-   * (también auditor): no modifica datos (`@SoloCalculo`). Queda en la
-   * bitácora con los destinatarios.
+   * (también auditor): no modifica datos (`@SoloCalculo`). Solo a usuarios de la
+   * app o dominios de la empresa, y queda en la bitácora con los destinatarios.
    */
   @Post("enviar")
   @HttpCode(200)
