@@ -6,11 +6,12 @@
  * ~10-20 filas y la tabla no crece pesada) —
  * si no, JSON bajo `backend/.data/programa-diario/` (Fase 1 sin base).
  */
-import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
 import { nuevoEstadoPostgres, postgresDisponible } from "../lib/persistencia";
+import { exigirVersion } from "../lib/version";
 
 export interface TurnoGuardado {
   orden: number;
@@ -22,6 +23,14 @@ export interface ProgramaGuardado {
   turnos: TurnoGuardado[];
   nota: string | null;
   actualizadoEn?: string;
+}
+
+export interface DiaAGuardar {
+  fecha: string;
+  turnos: TurnoGuardado[];
+  /** null = sin texto; undefined = dejar el que ya tenía ese día. */
+  nota: string | null | undefined;
+  siVersion?: string;
 }
 
 // `DATA_DIR` opcional — para que los tests no escriban en el `.data/` real
@@ -71,20 +80,22 @@ export class ProgramaDiarioStore {
     return Array.isArray(raw) ? { turnos: raw, nota: null } : raw; // Array.isArray: formato antiguo, sin nota
   }
 
-  async guardar(
-    campoId: string,
-    fecha: string,
-    turnos: TurnoGuardado[],
-    nota: string | null,
-    siVersion?: string,
-  ): Promise<void> {
+  /**
+   * Guarda uno o más días: o quedan todos, o ninguno (mover un riego de un día a otro
+   * toca los dos). Devuelve la versión escrita de cada día (vacío en modo archivo).
+   */
+  async guardar(campoId: string, dias: DiaAGuardar[]): Promise<Map<string, string>> {
     if (await this.conPrisma()) {
       const uuid = await this.campoUuid(campoId);
-      if (uuid) return this.guardarPrisma(uuid, fecha, turnos, nota, siVersion);
+      if (uuid) return this.guardarPrisma(uuid, dias);
     }
     // El fallback de archivo no implementa bloqueo optimista — ver la misma
     // nota en `PlanStore.guardarPlan`.
-    this.escribirArchivo(this.archivo(campoId, fecha), { turnos, nota });
+    for (const d of dias) {
+      const nota = d.nota === undefined ? ((await this.leer(campoId, d.fecha))?.nota ?? null) : d.nota;
+      this.escribirArchivo(this.archivo(campoId, d.fecha), { turnos: d.turnos, nota });
+    }
+    return new Map();
   }
 
   private async leerPrisma(campoUuid: string, fecha: string): Promise<ProgramaGuardado | null> {
@@ -116,52 +127,47 @@ export class ProgramaDiarioStore {
     };
   }
 
-  private async guardarPrisma(
-    campoUuid: string,
-    fecha: string,
-    turnos: TurnoGuardado[],
-    nota: string | null,
-    siVersion?: string,
-  ): Promise<void> {
-    if (siVersion) {
-      const actual = await this.prisma.programaDiario.findUnique({
-        where: { campoId_fecha: { campoId: campoUuid, fecha: new Date(fecha) } },
-        select: { actualizadoEn: true },
-      });
-      if (actual && actual.actualizadoEn.toISOString() !== siVersion) {
-        throw new ConflictException(
-          "Esta programación cambió desde que la cargaste — recárgala antes de guardar de nuevo.",
-        );
-      }
-    }
+  private async guardarPrisma(campoUuid: string, dias: DiaAGuardar[]): Promise<Map<string, string>> {
+    const versiones = new Map<string, string>();
+    // Siempre en orden de fecha: dos movimientos cruzados no se quedan esperando uno al otro.
+    const ordenados = [...dias].sort((a, b) => a.fecha.localeCompare(b.fecha));
+    await this.prisma.$transaction(
+      async (tx) => {
+        const bloques = await tx.bloque.findMany({ where: { campoId: campoUuid }, select: { id: true, codigo: true } });
+        const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
 
-    const bloques = await this.prisma.bloque.findMany({
-      where: { campoId: campoUuid },
-      select: { id: true, codigo: true },
-    });
-    const uuidByCode = new Map(bloques.map((b) => [b.codigo, b.id]));
+        for (const d of ordenados) {
+          const campoId_fecha = { campoId: campoUuid, fecha: new Date(d.fecha) };
+          const clave = `${campoUuid} ${d.fecha}`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('programa_diario'), hashtext(${clave}))`;
+          const actual = await tx.programaDiario.findUnique({ where: { campoId_fecha }, select: { actualizadoEn: true } });
+          exigirVersion(actual?.actualizadoEn, d.siVersion, `El programa del ${d.fecha.split("-").reverse().join("-")}`);
 
-    const prog = await this.prisma.programaDiario.upsert({
-      where: { campoId_fecha: { campoId: campoUuid, fecha: new Date(fecha) } },
-      create: { campoId: campoUuid, fecha: new Date(fecha), nota },
-      update: { nota },
-    });
-
-    // Reemplazo completo del día: es chico (~10-20 filas) y así no hay que
-    // diffear turno por turno.
-    await this.prisma.$transaction(async (tx) => {
-      await tx.programaDiarioTurno.deleteMany({ where: { programaId: prog.id } });
-      for (const t of turnos) {
-        const turno = await tx.programaDiarioTurno.create({
-          data: { programaId: prog.id, orden: t.orden, horaInicio: t.horaInicio },
-        });
-        const ids = t.bloques.map((c) => uuidByCode.get(c)).filter((id): id is string => !!id);
-        if (ids.length) {
-          await tx.programaDiarioBloque.createMany({
-            data: ids.map((bloqueId) => ({ turnoId: turno.id, bloqueId })),
+          const prog = await tx.programaDiario.upsert({
+            where: { campoId_fecha },
+            create: { ...campoId_fecha, nota: d.nota ?? null },
+            update: { nota: d.nota, actualizadoEn: new Date() },
           });
+          versiones.set(d.fecha, prog.actualizadoEn.toISOString());
+
+          // Reemplazo completo del día: es chico (~10-20 filas) y así no hay que
+          // diffear turno por turno.
+          await tx.programaDiarioTurno.deleteMany({ where: { programaId: prog.id } });
+          for (const t of d.turnos) {
+            const turno = await tx.programaDiarioTurno.create({
+              data: { programaId: prog.id, orden: t.orden, horaInicio: t.horaInicio },
+            });
+            const ids = t.bloques.map((c) => uuidByCode.get(c)).filter((id): id is string => !!id);
+            if (ids.length) {
+              await tx.programaDiarioBloque.createMany({
+                data: ids.map((bloqueId) => ({ turnoId: turno.id, bloqueId })),
+              });
+            }
+          }
         }
-      }
-    });
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+    return versiones;
   }
 }

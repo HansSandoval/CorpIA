@@ -204,8 +204,9 @@ export interface PlanSemanaInput {
    * Bloqueo optimista opcional: el `actualizadoEn` que el cliente vio al
    * leer. Si viene y no coincide con lo que hay en Postgres ahora mismo, el
    * PUT responde 409 en vez de pisar un guardado más nuevo — protege contra
-   * dos pestañas/personas guardando la misma semana a la vez. Si se omite
-   * (clientes viejos), no se aplica el chequeo — compatible hacia atrás.
+   * dos pestañas/personas guardando la misma semana a la vez. `"sin-guardar"`
+   * = al leer no había nada guardado. Si se omite (clientes viejos), no se
+   * aplica el chequeo — compatible hacia atrás.
    */
   siVersion?: string;
 }

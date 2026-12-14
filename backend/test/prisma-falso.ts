@@ -166,12 +166,20 @@ export class PrismaFalso {
     findMany: async () => [],
   };
 
-  turnos = new Map<string, { datos: unknown; actualizadoPor: string | null }>();
+  turnos = new Map<string, { datos: unknown; actualizadoPor: string | null; actualizadoEn: Date }>();
+  historialTurnos: { datos: unknown; guardadoEn: Date }[] = [];
+  turnosCampoHistorial = {
+    create: async ({ data }: { data: { datos: unknown; guardadoEn: Date } }) => {
+      this.historialTurnos.push(data);
+      return data;
+    },
+  };
   turnosCampo = {
     findUnique: async ({ where }: { where: { campoId: string } }) => this.turnos.get(where.campoId) ?? null,
     upsert: async ({ where, create, update }: { where: { campoId: string }; create: { datos: unknown; actualizadoPor: string | null }; update: { datos: unknown; actualizadoPor: string | null } }) => {
       const fila = this.turnos.has(where.campoId) ? update : create;
-      this.turnos.set(where.campoId, { datos: fila.datos, actualizadoPor: fila.actualizadoPor });
+      const previa = this.turnos.get(where.campoId)?.actualizadoEn.getTime() ?? 0;
+      this.turnos.set(where.campoId, { datos: fila.datos, actualizadoPor: fila.actualizadoPor, actualizadoEn: new Date(Math.max(Date.now(), previa + 1)) });
       return this.turnos.get(where.campoId)!;
     },
   };
@@ -186,6 +194,8 @@ export class PrismaFalso {
     if (typeof arg === "function") return (arg as (tx: this) => Promise<unknown>)(this);
     return Promise.all(arg as Promise<unknown>[]);
   };
+
+  $executeRaw = async () => 0;
 
   $queryRaw = async () => {
     throw new Error("sin base real en tests");

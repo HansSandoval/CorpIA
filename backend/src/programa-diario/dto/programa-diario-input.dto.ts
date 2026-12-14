@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { ArrayMaxSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from "class-validator";
 import { TURNOS_BASE } from "../../contracts";
 import { IsIsoDate } from "../../common/validators/dominio.validators";
 
@@ -47,6 +47,16 @@ export class ProgramaDiarioInputDto {
   @IsString()
   @MaxLength(64)
   siVersion?: string;
+}
+
+/** Cuerpo del `PUT /campos/:campoId/programa-diario/dias`. */
+export class ProgramaDiasInputDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => ProgramaDiarioInputDto)
+  dias!: ProgramaDiarioInputDto[];
 }
 
 /** `GET /campos/:campoId/programa-diario?fecha=`. */

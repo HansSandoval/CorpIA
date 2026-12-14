@@ -76,6 +76,7 @@ model Campo {
   fertAplicaciones    FertAplicacion[]
   fertCargas          FertCarga[]
   turnos              TurnosCampo?
+  turnosHistorial     TurnosCampoHistorial[]
 
   @@map("campos")
 }
@@ -811,4 +812,22 @@ model TurnosCampo {
   campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
 
   @@map("turnos_campo")
+}
+
+/// Versiones anteriores de los turnos de un campo: cada guardado deja aquí, completo, lo que
+/// había antes. Se conservan las más recientes y la última de cada día (`turnos.service.ts`).
+model TurnosCampoHistorial {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campoId     String   @map("campo_id") @db.Uuid
+  datos       Json
+  /// Cuándo y quién había guardado ESA versión.
+  guardadoEn  DateTime @map("guardado_en") @db.Timestamptz(6)
+  guardadoPor String?  @map("guardado_por") @db.Uuid
+  /// Cuándo la reemplazó la siguiente.
+  creadoEn    DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  campo Campo @relation(fields: [campoId], references: [id], onDelete: Cascade)
+
+  @@index([campoId, guardadoEn])
+  @@map("turnos_campo_historial")
 }

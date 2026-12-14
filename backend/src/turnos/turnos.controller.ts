@@ -22,7 +22,7 @@ export class TurnosController {
     return this.turnos.datos(campoId);
   }
 
-  /** El cuerpo es el objeto completo de turnos; su forma la revisa `validarTurnos`. */
+  /** El cuerpo es el objeto completo de turnos (su forma la revisa `validarTurnos`) con la `version` que se leyó. */
   @Put()
   @CualquierRolEdita()
   guardar(@Param("campoId") campoId: string, @Body() body: Record<string, unknown>, @UsuarioActual() usuario: UsuarioAutenticado) {

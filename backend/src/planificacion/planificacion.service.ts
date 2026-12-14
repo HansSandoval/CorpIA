@@ -140,8 +140,11 @@ export class PlanificacionService {
       anotaciones: input.anotaciones ?? {},
       horasDisponiblesPorSector: input.horasDisponiblesPorSector ?? {},
     };
-    await this.store.guardarPlan(campoId, lunes, plan, input.siVersion);
-    return this.planSemana(campoId, lunes);
+    const version = await this.store.guardarPlan(campoId, lunes, plan, input.siVersion);
+    const semana = await this.planSemana(campoId, lunes);
+    // La versión que se devuelve es la que ESTE guardado escribió: si otro guardó justo después, el
+    // próximo guardado de este cliente choca (409) en vez de pisarlo.
+    return version ? { ...semana, actualizadoEn: version } : semana;
   }
 
   // --------------------------------------------------------------- automático

@@ -9,11 +9,12 @@
  * El fallback a archivo hace que la app funcione aunque Postgres no esté.
  * Ver PLANIFICACION_DISEÑO.md §4 y §6.
  */
-import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
 import { nuevoEstadoPostgres, postgresDisponible } from "../lib/persistencia";
+import { exigirVersion } from "../lib/version";
 import type { RiegoLargoOverrideValor } from "../datos/calculos";
 import type {
   AnotacionCelda,
@@ -110,7 +111,8 @@ export class PlanStore {
     return this.leerArchivo<PlanGuardado | null>(this.archivoPlan(campoId, lunes), null);
   }
 
-  async guardarPlan(campoId: string, lunes: string, plan: PlanGuardado, siVersion?: string): Promise<void> {
+  /** Devuelve la versión que quedó escrita (sin ella en modo archivo). */
+  async guardarPlan(campoId: string, lunes: string, plan: PlanGuardado, siVersion?: string): Promise<string | undefined> {
     if (await this.conPrisma()) {
       const uuid = await this.campoUuid(campoId);
       if (uuid) return this.guardarPlanPrisma(uuid, lunes, plan, siVersion);
@@ -119,6 +121,7 @@ export class PlanStore {
     // archivo, un solo proceso de dev) — `siVersion` se ignora acá a
     // propósito. Ver limitación documentada en AUDITORIA-ESCALABILIDAD.md.
     this.escribirArchivo(this.archivoPlan(campoId, lunes), plan);
+    return undefined;
   }
 
   private async leerPlanPrisma(campoUuid: string, lunes: string): Promise<PlanGuardado | null> {
@@ -172,14 +175,14 @@ export class PlanStore {
     lunes: string,
     plan: PlanGuardado,
     siVersion?: string,
-  ): Promise<void> {
+  ): Promise<string> {
     // TODO el guardado va en UNA transacción, serializada por semana con un candado
     // de la base: antes, dos guardados simultáneos de la misma semana se pisaban a
     // mitad de camino (uno borraba las celdas mientras el otro las insertaba) y el
     // perdedor recibía un 409 que no era un conflicto real. Con el candado, el
     // segundo espera su turno: sin versión, gana el último; con versión, la
     // comprobación y la escritura son atómicas.
-    await this.prisma.$transaction(
+    return this.prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${campoUuid}), hashtext(${lunes}))`;
 
@@ -191,11 +194,7 @@ export class PlanStore {
             where: { campoId_lunes: { campoId: campoUuid, lunes: new Date(lunes) } },
             select: { actualizadoEn: true },
           });
-          if (actual && actual.actualizadoEn.toISOString() !== siVersion) {
-            throw new ConflictException(
-              "Este plan cambió desde que lo cargaste — recárgalo antes de guardar de nuevo.",
-            );
-          }
+          exigirVersion(actual?.actualizadoEn, siVersion, "Esta semana");
         }
 
         const bloques = await tx.bloque.findMany({
@@ -267,6 +266,7 @@ export class PlanStore {
 
         await tx.planBloqueDia.deleteMany({ where: { planId: header.id } });
         if (celdas.length) await tx.planBloqueDia.createMany({ data: celdas });
+        return header.actualizadoEn.toISOString();
       },
       { maxWait: 10_000, timeout: 30_000 },
     );

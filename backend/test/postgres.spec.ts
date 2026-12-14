@@ -1,0 +1,217 @@
+/**
+ * Pruebas contra un Postgres DE VERDAD: candados, versiones, transacciones e historial, que el
+ * Prisma en memoria no puede comprobar. Solo corren con `TEST_DATABASE_URL`, y la base tiene que
+ * llamarse `…_prueba` y tener las migraciones y la semilla aplicadas. Escriben y borran datos.
+ *
+ *   TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5599/riego_prueba npx jest test/postgres.spec.ts
+ */
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { PrismaClient } from "@prisma/client";
+import * as bcrypt from "bcrypt";
+import request from "supertest";
+import * as XLSX from "xlsx";
+import { libroDePrueba } from "./fixtures/libro-fert";
+
+const URL_PRUEBA = process.env.TEST_DATABASE_URL ?? "";
+const esDePrueba = /_prueba(\?|$)/.test(URL_PRUEBA);
+if (URL_PRUEBA && !esDePrueba) throw new Error("TEST_DATABASE_URL debe apuntar a una base cuyo nombre termine en _prueba.");
+if (esDePrueba) process.env.DATABASE_URL = URL_PRUEBA;
+
+const CAMPO = "/campos/la-redonda";
+const CLAVE = "ClaveBuena123";
+jest.setTimeout(60_000);
+
+(esDePrueba ? describe : describe.skip)("Guardados contra Postgres", () => {
+  let app: INestApplication;
+  let db: PrismaClient;
+  let cookie: string;
+  let campoId: string;
+
+  const http = () => request(app.getHttpServer());
+  const get = (u: string) => http().get(CAMPO + u).set("Cookie", cookie);
+  const put = (u: string, body: object) => http().put(CAMPO + u).set("Cookie", cookie).set("x-corpia", "1").send(body);
+
+  beforeAll(async () => {
+    const { AppModule } = await import("../src/app.module");
+    const { configurarApp } = await import("../src/configurar-app");
+    db = new PrismaClient({ datasources: { db: { url: URL_PRUEBA } } });
+    campoId = (await db.campo.findUniqueOrThrow({ where: { codigo: "la-redonda" } })).id;
+    await db.usuario.deleteMany({ where: { email: "pg@test.cl" } });
+    await db.usuario.create({ data: { nombre: "Prueba", email: "pg@test.cl", passwordHash: await bcrypt.hash(CLAVE, 4), rol: "admin", debeCambiarPassword: false } });
+    const ref = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = configurarApp(ref.createNestApplication());
+    await app.init();
+    const res = await http().post("/auth/login").set("x-corpia", "1").send({ email: "pg@test.cl", password: CLAVE }).expect(200);
+    cookie = (res.headers["set-cookie"] as unknown as string[])[0].split(";")[0];
+  });
+  afterAll(async () => {
+    await app?.close();
+    await db?.$disconnect();
+  });
+
+  describe("planificación", () => {
+    const LUNES = "2031-03-03";
+    const plan = (h: number, siVersion?: string) => ({
+      lunes: LUNES,
+      et0: Array(7).fill(5),
+      et0Real: Array(7).fill(null),
+      lluvia: Array(7).fill(0),
+      horas: { "6001P": [h, null, null, null, null, null, null] },
+      origen: { "6001P": ["manual", null, null, null, null, null, null] },
+      riegoLargoDia: {},
+      config: { modo: "historico", frecuenciaDias: 2 },
+      anotaciones: {},
+      horasDisponiblesPorSector: {},
+      siVersion,
+    });
+    beforeEach(() => db.planSemana.deleteMany({ where: { campoId, lunes: new Date(LUNES) } }));
+
+    it("guardar en cadena con la versión devuelta funciona; con una vieja responde 409 y no pisa", async () => {
+      const v1 = (await put("/planificacion/semana", plan(1, "sin-guardar")).expect(200)).body.actualizadoEn;
+      const v2 = (await put("/planificacion/semana", plan(2, v1)).expect(200)).body.actualizadoEn;
+      expect(v2).not.toBe(v1);
+      await put("/planificacion/semana", plan(9, v1)).expect(409);
+      const leida = (await get(`/planificacion/semana?lunes=${LUNES}`).expect(200)).body;
+      expect(leida.horas["6001P"][0]).toBe(2);
+      expect(leida.actualizadoEn).toBe(v2);
+    });
+
+    it("dos que crean la misma semana a la vez: uno gana, el otro recibe 409", async () => {
+      const r = await Promise.all([1, 2, 3, 4].map((h) => put("/planificacion/semana", plan(h, "sin-guardar"))));
+      expect(r.map((x) => x.status).sort()).toEqual([200, 409, 409, 409]);
+    });
+  });
+
+  describe("turnos", () => {
+    const turnos = (n: number, version?: string) => ({
+      personas: [],
+      reglas: [{ desde: "2026-01-01", baseSemanal: 42 }],
+      festivos: [],
+      riego: {},
+      turnos: {},
+      celdas: {},
+      pago: { "2026-12": { a: { CT: n } } },
+      cambios: [],
+      ...(version ? { version } : {}),
+    });
+    const limpiar = async () => {
+      await db.turnosCampo.deleteMany({ where: { campoId } });
+      await db.turnosCampoHistorial.deleteMany({ where: { campoId } });
+    };
+    beforeEach(limpiar);
+    afterAll(limpiar);
+
+    it("exige la versión, no pisa y deja la anterior en el historial", async () => {
+      expect((await get("/turnos").expect(200)).body).toEqual({});
+      const v1 = (await put("/turnos", turnos(1)).expect(200)).body.version;
+      expect((await get("/turnos")).body.version).toBe(v1);
+      await put("/turnos", turnos(5)).expect(409); // pantalla vieja: no manda versión
+      const v2 = (await put("/turnos", turnos(2, v1)).expect(200)).body.version;
+      await put("/turnos", turnos(3, v1)).expect(409);
+      expect((await get("/turnos")).body.pago["2026-12"].a.CT).toBe(2);
+      const h = await db.turnosCampoHistorial.findMany({ where: { campoId } });
+      expect(h).toHaveLength(1);
+      expect(h[0].guardadoEn.toISOString()).toBe(v1);
+      expect((h[0].datos as { pago: Record<string, Record<string, { CT: number }>> }).pago["2026-12"].a.CT).toBe(1);
+      expect(h[0].datos).not.toHaveProperty("version");
+      expect(v2 > v1).toBe(true);
+    });
+
+    it("varios guardados a la vez con la misma versión: solo entra uno", async () => {
+      const v = (await put("/turnos", turnos(1)).expect(200)).body.version;
+      const r = await Promise.all([2, 3, 4, 5].map((n) => put("/turnos", turnos(n, v))));
+      expect(r.map((x) => x.status).sort()).toEqual([200, 409, 409, 409]);
+      expect(await db.turnosCampoHistorial.count({ where: { campoId } })).toBe(1);
+    });
+
+    it("el historial conserva las 300 más nuevas y la última de cada día anterior", async () => {
+      const v = (await put("/turnos", turnos(1)).expect(200)).body.version;
+      const fila = (en: string) => ({ campoId, datos: {}, guardadoEn: new Date(en) });
+      await db.turnosCampoHistorial.createMany({
+        data: [
+          ...Array.from({ length: 5 }, (_, i) => fila(`2026-01-10T1${i}:00:00Z`)),
+          fila("2026-01-11T12:00:00Z"),
+          ...Array.from({ length: 305 }, (_, i) => fila(new Date(Date.UTC(2026, 5, 1, 12, 0, i)).toISOString())),
+        ],
+      });
+      await put("/turnos", turnos(2, v)).expect(200);
+      const quedan = await db.turnosCampoHistorial.findMany({ where: { campoId }, orderBy: { guardadoEn: "asc" } });
+      expect(quedan).toHaveLength(302);
+      expect(quedan.slice(0, 2).map((x) => x.guardadoEn.toISOString())).toEqual(["2026-01-10T14:00:00.000Z", "2026-01-11T12:00:00.000Z"]);
+    });
+  });
+
+  describe("programa diario", () => {
+    const [A, B] = ["2031-04-01", "2031-04-02"];
+    const dia = (fecha: string, bloques: string[], x: object = {}) => ({ fecha, turnos: [{ orden: 3, bloques }], ...x });
+    const de = async (f: string) => (await get(`/programa-diario?fecha=${f}`).expect(200)).body;
+    beforeEach(() => db.programaDiario.deleteMany({ where: { campoId, fecha: { in: [new Date(A), new Date(B)] } } }));
+
+    it("mandar un riego a otro día guarda los dos, o ninguno", async () => {
+      const a = (await put("/programa-diario", dia(A, ["6001P"], { nota: "Nota A", siVersion: "sin-guardar" })).expect(200)).body;
+      const b = (await put("/programa-diario", dia(B, [], { nota: "Nota B" })).expect(200)).body;
+
+      // El destino cambió entremedio: no se toca ninguno de los dos.
+      await put("/programa-diario/dias", { dias: [dia(A, [], { siVersion: a.actualizadoEn }), dia(B, ["6001P"], { siVersion: "2020-01-01T00:00:00.000Z" })] }).expect(409);
+      expect((await de(A)).turnos[3].bloques).toEqual(["6001P"]);
+      expect((await de(B)).turnos[3].bloques).toEqual([]);
+
+      const r = await put("/programa-diario/dias", { dias: [dia(A, [], { siVersion: a.actualizadoEn }), dia(B, ["6001P"], { siVersion: b.actualizadoEn })] }).expect(200);
+      expect(r.body.map((x: { fecha: string }) => x.fecha)).toEqual([A, B]);
+      const [a2, b2] = [await de(A), await de(B)];
+      expect(a2.turnos[3].bloques).toEqual([]);
+      expect(b2.turnos[3].bloques).toEqual(["6001P"]);
+      expect([a2.nota, b2.nota]).toEqual(["Nota A", "Nota B"]); // sin nota en el pedido, se conserva
+      expect([a2.actualizadoEn, b2.actualizadoEn]).toEqual(r.body.map((x: { actualizadoEn: string }) => x.actualizadoEn));
+    });
+
+    it("movimientos cruzados a la vez no se quedan pegados", async () => {
+      const r = await Promise.all(Array.from({ length: 8 }, (_, i) => put("/programa-diario/dias", { dias: i % 2 ? [dia(A, ["6001P"]), dia(B, [])] : [dia(B, ["6001P"]), dia(A, [])] })));
+      expect(r.map((x) => x.status)).toEqual(Array(8).fill(200));
+      const total = [...(await de(A)).turnos, ...(await de(B)).turnos].flatMap((t: { bloques: string[] }) => t.bloques);
+      expect(total).toEqual(["6001P"]);
+    });
+
+    it("rechaza días repetidos y más de 7", async () => {
+      await put("/programa-diario/dias", { dias: [dia(A, []), dia(A, [])] }).expect(400);
+      await put("/programa-diario/dias", { dias: [] }).expect(400);
+    });
+  });
+
+  describe("libro de fertilización", () => {
+    const subir = (anio: number) =>
+      http()
+        .post(`${CAMPO}/fertilizacion/libro`)
+        .set("Cookie", cookie)
+        .set("x-corpia", "1")
+        .attach("archivo", XLSX.write(libroDePrueba(anio), { type: "buffer", bookType: "xlsx" }) as Buffer, `Programa ${anio}.xlsx`);
+    const meses = async () => {
+      const f = await db.fertAplicacion.groupBy({ by: ["mes", "origen"], where: { campoId }, _count: true, orderBy: { mes: "asc" } });
+      return f.map((x) => [x.mes.toISOString().slice(0, 7), x.origen, x._count]);
+    };
+    const limpiar = async () => {
+      await db.fertAplicacion.deleteMany({ where: { campoId } });
+      await db.fertCarga.deleteMany({ where: { campoId } });
+    };
+    beforeAll(limpiar);
+    afterAll(limpiar);
+
+    it("importar otra temporada no borra la anterior, y el archivo queda guardado una vez", async () => {
+      const n = (await subir(2026).expect(201)).body.aplicaciones;
+      expect(n).toBeGreaterThan(0);
+      await subir(2027).expect(201);
+      expect(await meses()).toEqual([["2026-09", "libro", n], ["2027-09", "libro", n]]);
+
+      await subir(2026).expect(201); // se repite: reemplaza solo lo suyo
+      expect(await meses()).toEqual([["2026-09", "libro", n], ["2027-09", "libro", n]]);
+
+      const cargas = await db.fertCarga.findMany({ where: { campoId }, orderBy: { anioInicio: "asc" } });
+      expect(cargas.map((c) => [c.anioInicio, c.nombreArchivo, c.aplicaciones, c.reemplazadas])).toEqual([
+        [2026, "Programa 2026.xlsx", n, n],
+        [2027, "Programa 2027.xlsx", n, 0],
+      ]);
+      expect(XLSX.read(cargas[0].archivo, { type: "buffer" }).SheetNames).toContain("BD");
+    });
+  });
+});

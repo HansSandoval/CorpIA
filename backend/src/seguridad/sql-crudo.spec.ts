@@ -62,7 +62,10 @@ describe("SQL escrita a mano", () => {
         "src/informe-icc/informe-icc.service.ts :: SELECT pg_advisory_xact_lock(hashtext('icc_carga'), hashtext(${campo}))",
         "src/lib/persistencia.ts :: SELECT 1",
         "src/planificacion/plan-store.ts :: SELECT pg_advisory_xact_lock(hashtext(${campoUuid}), hashtext(${lunes}))",
+        "src/programa-diario/programa-diario.store.ts :: SELECT pg_advisory_xact_lock(hashtext('programa_diario'), hashtext(${clave}))",
         "src/salud/salud.controller.ts :: SELECT 1",
+        "src/turnos/turnos.service.ts :: SELECT pg_advisory_xact_lock(hashtext('turnos'), hashtext(${campo}))",
+        "src/turnos/turnos.service.ts :: DELETE FROM turnos_campo_historial h USING (SELECT id, row_number() OVER (ORDER BY guardado_en DESC) AS n, row_number() OVER (PARTITION BY (guardado_en AT TIME ZONE 'America/Santiago')::date ORDER BY guardado_en DESC) AS del_dia FROM turnos_campo_historial WHERE campo_id = ${campo}::uuid) v WHERE h.id = v.id AND v.n > ${VERSIONES_RECIENTES} AND v.del_dia > 1",
       ].sort(),
     );
   });

@@ -72,10 +72,21 @@ describe("Turnos — permisos, validación y riego (sin Postgres real)", () => {
 
   it("cualquier rol guarda: también auditor y administrador de otro campo", async () => {
     await como("auditor").put(BASE).send(datos()).expect(200);
-    await como("otro").put(BASE).send(datos()).expect(200);
+    const { version } = (await como("otro").get(BASE).expect(200)).body;
+    await como("otro").put(BASE).send(datos({ version })).expect(200);
     const res = await como("admin").get(BASE).expect(200);
     expect(res.body.personas[0].movTurnoFijo).toBe(15000);
     expect(res.body.publicado["2026-12-01"].tarde).toEqual(["a"]);
+  });
+
+  it("no deja pisar lo que otro guardó después (409), ni guardar desde una pantalla sin versión", async () => {
+    const { version } = (await como("admin").get(BASE).expect(200)).body;
+    const res = await como("admin").put(BASE).send(datos({ version })).expect(200);
+    expect(res.body.version).not.toBe(version);
+    await como("auditor").put(BASE).send(datos({ version, turnos: {} })).expect(409);
+    await como("auditor").put(BASE).send(datos({ turnos: {} })).expect(409);
+    await como("auditor").put(BASE).send(datos({ version: 5 })).expect(400);
+    expect((await como("admin").get(BASE)).body.turnos["2026-12-01"].tarde).toEqual(["a"]);
   });
 
   it("rechaza datos con forma rota (400)", async () => {
@@ -89,7 +100,8 @@ describe("Turnos — permisos, validación y riego (sin Postgres real)", () => {
 
   it("acepta un año de historial (más de 100 KB) y recorta los cambios", async () => {
     const cambios = Array.from({ length: 900 }, (_, i) => ({ en: "2026-12-10T10:00:00Z", por: "Persona de prueba", que: `cambio ${i} `.padEnd(200, "x") }));
-    const res = await como("admin").put(BASE).send(datos({ cambios })).expect(200);
+    const { version } = (await como("admin").get(BASE).expect(200)).body;
+    const res = await como("admin").put(BASE).send(datos({ cambios, version })).expect(200);
     expect(res.body.cambios).toHaveLength(MAX_CAMBIOS);
     expect(res.body.cambios[0].que).toMatch(/^cambio 0 /);
   });
