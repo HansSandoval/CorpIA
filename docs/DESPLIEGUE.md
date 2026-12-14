@@ -150,10 +150,21 @@ Resultados de la prueba de carga (`npm run carga`, en `backend/`, sobre una base
 
 - El servicio `respaldo` hace un `pg_dump` **todos los días a las 02:30** (`HORA_RESPALDO`), lo **verifica** (`pg_restore --list`),
   y borra los de más de 30 días (`RETENCION_DIAS`). Quedan en el volumen `respaldos`.
-- Copia los respaldos **fuera del servidor** (un servidor que se pierde se lleva sus respaldos). Por ejemplo, desde otro equipo:
+- **Copia externa cifrada** (un servidor que se pierde se lleva sus respaldos). Con estas variables en `.env`, cada respaldo
+  diario se cifra con `age` y se sube a un bucket S3 o compatible. Sin ellas, los respaldos quedan solo en el servidor.
+  1. Crea las claves **en tu computador**, no en el servidor: `age-keygen -o corpia-respaldo.key`. Guarda ese archivo en un
+     lugar seguro (por ejemplo, el gestor de contraseñas): **sin él la copia externa no se puede leer**.
+  2. Crea el bucket y una llave que solo pueda escribir en él. Define ahí la retención y el bloqueo contra borrado.
+  3. Completa `RESPALDO_CLAVE_PUBLICA` (la que empieza con `age1…`) y `RESPALDO_S3_*`, y luego:
   ```bash
-  docker compose cp respaldo:/respaldos ./respaldos-corpia
+  docker compose up -d respaldo
+  docker compose exec respaldo respaldo.sh fuera
   ```
+  Para leer una copia: `age -d -i corpia-respaldo.key riego-….dump.age > riego.dump`.
+- **Avisos:** si falla el respaldo, la copia externa o la prueba mensual, llega un correo a `RESPALDO_AVISAR_A` (por defecto, el
+  primer administrador). Usa el mismo SMTP de la app: compruébalo con `docker compose exec respaldo respaldo.sh probar-aviso`.
+- **Prueba mensual:** el día 1 se restaura el último respaldo en una base temporal, se comparan las tablas con la real y se borra
+  la temporal. A mano: `docker compose exec respaldo respaldo.sh probar`.
 - **Un respaldo solo vale si se puede restaurar.** Pruébalo de vez en cuando, en una base nueva (nunca sobre la que está en uso):
   ```bash
   docker compose exec respaldo restaurar.sh /respaldos/riego-AAAAMMDD-HHMMSS.dump riego_prueba

@@ -116,6 +116,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      RESUMEN_DOMINIOS: ${RESUMEN_DOMINIOS:-}
       RIEGO_SIMULADO: "false"
       TZ: America/Santiago
     depends_on:
@@ -170,6 +171,21 @@ services:
       PGDATABASE: ${POSTGRES_DB:-riego}
       HORA_RESPALDO: ${HORA_RESPALDO:-02:30}
       RETENCION_DIAS: ${RETENCION_DIAS:-30}
+      # Copia externa cifrada (S3 o compatible) y avisos por correo: ver docs/DESPLIEGUE.md.
+      CLAVE_PUBLICA: ${RESPALDO_CLAVE_PUBLICA:-}
+      S3_ENDPOINT: ${RESPALDO_S3_ENDPOINT:-}
+      S3_REGION: ${RESPALDO_S3_REGION:-}
+      S3_BUCKET: ${RESPALDO_S3_BUCKET:-}
+      S3_LLAVE: ${RESPALDO_S3_LLAVE:-}
+      S3_SECRETO: ${RESPALDO_S3_SECRETO:-}
+      AVISAR_A: ${RESPALDO_AVISAR_A:-${ADMIN_INICIAL_EMAIL:-}}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      APP_URL: ${APP_URL:-}
       TZ: America/Santiago
     depends_on:
       db:
