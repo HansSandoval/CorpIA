@@ -5,7 +5,7 @@
 #
 # - Envía el código con `git archive` (no hace falta publicar el repositorio en ningún sitio).
 # - NO toca el .env del servidor ni los volúmenes de datos (base y respaldos).
-# - Si hay una versión corriendo, hace un respaldo de la base antes de actualizar.
+# - Si hay una base con datos, hace un respaldo antes de actualizar; si el respaldo falla, NO despliega.
 # - Reconstruye las imágenes y espera a que todo quede sano; si algo falla, lo dice y no deja a medias el sitio viejo
 #   sin aviso (los datos nunca se borran).
 set -euo pipefail
@@ -27,8 +27,22 @@ SSH=(ssh -i "$LLAVE" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=
 echo "==> Verificando conexión"
 "${SSH[@]}" "true"
 
-echo "==> Respaldo previo (si ya hay una versión en marcha)"
-"${SSH[@]}" "cd $CARPETA && (docker compose ps --status running respaldo 2>/dev/null | grep -q respaldo && docker compose exec -T respaldo respaldo.sh ahora) || echo '   (primer despliegue: sin respaldo previo)'"
+echo "==> Respaldo previo"
+# Tres casos distintos: sin base todavía (primer despliegue), base con el servicio de respaldo andando, o base sin él.
+SITUACION="$("${SSH[@]}" "if ! docker volume inspect corpia_db_data >/dev/null 2>&1; then echo nueva; elif cd $CARPETA 2>/dev/null && docker compose ps --status running --services 2>/dev/null | grep -qx respaldo; then echo respaldable; else echo sin-servicio; fi")"
+case "$SITUACION" in
+  nueva) echo "   (primer despliegue: todavía no hay base que respaldar)" ;;
+  respaldable)
+    if ! "${SSH[@]}" "cd $CARPETA && docker compose exec -T respaldo respaldo.sh ahora"; then
+      echo "El respaldo previo FALLÓ: no se despliega nada y el sitio sigue como estaba." >&2
+      echo "Revisa el espacio en disco y:  docker compose logs respaldo" >&2
+      exit 1
+    fi ;;
+  *)
+    echo "Hay una base con datos pero no pude respaldarla (el servicio «respaldo» no está corriendo): no se despliega." >&2
+    echo "Levántalo en el servidor:  cd $CARPETA && docker compose up -d respaldo" >&2
+    exit 1 ;;
+esac
 
 echo "==> Enviando versión $VERSION"
 "${SSH[@]}" "mkdir -p $CARPETA && find $CARPETA -mindepth 1 -maxdepth 1 ! -name .env ! -name .env.bak -exec rm -rf {} +"
