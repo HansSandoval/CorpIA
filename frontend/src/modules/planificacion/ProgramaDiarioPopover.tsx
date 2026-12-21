@@ -99,7 +99,7 @@ export function ProgramaDiarioPopover({
         onClick={(e) => e.stopPropagation()}
         style={{
           ...card,
-          width: 980,
+          width: 1060,
           maxWidth: esMovil ? "calc(100vw - 16px)" : "95vw",
           height: esMovil ? "calc(100dvh - 16px)" : "min(92vh, 1010px)",
         }}
@@ -318,7 +318,7 @@ export function ProgramaDiarioPopover({
             <colgroup>
               <col style={{ width: 78 }} />
               {sectoresUsados.map((s) => (
-                <col key={s} />
+                <col key={s} style={{ width: ANCHO_COLUMNA[s] }} />
               ))}
               <col style={{ width: 84 }} />
             </colgroup>
@@ -350,7 +350,7 @@ export function ProgramaDiarioPopover({
               <colgroup>
                 <col style={{ width: 78 }} />
                 {sectoresUsados.map((s) => (
-                  <col key={s} />
+                  <col key={s} style={{ width: ANCHO_COLUMNA[s] }} />
                 ))}
                 <col style={{ width: 84 }} />
               </colgroup>
@@ -787,8 +787,8 @@ function AutoPopoverDiario({
   );
 }
 
-/** Ancho mínimo de la tabla de turnos en teléfono (hora + 7 sectores + caudal). */
-const ANCHO_TABLA_MOVIL = 760;
+/** Ancho mínimo de la tabla de turnos en teléfono (hora + 7 sectores + Clonal + caudal). */
+const ANCHO_TABLA_MOVIL = 1220;
 
 const overlay: React.CSSProperties = {
   position: "fixed",
@@ -823,6 +823,8 @@ const foot: React.CSSProperties = {
   padding: "10px 16px",
   borderTop: `1px solid ${T.lineSoft}`,
 };
+/** El Clonal lleva códigos largos («Proyecto(B1)»): sin ancho propio, la ficha tapa el caudal del turno. */
+const ANCHO_COLUMNA: Record<string, number | undefined> = { Clonal: 144 };
 const th: React.CSSProperties = {
   fontFamily: FONT_MONO,
   fontSize: 9.5,

@@ -66,13 +66,14 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
     {
       titulo: "Filtrar bloques",
       texto: "Todos los bloques",
-      explicacion: "Muestra solo un sector o una orientación (Oriente / Poniente), para trabajar con menos filas.",
+      explicacion:
+        "Muestra solo un sector, los bloques con riego largo en las semanas a la vista, o los que vienen bajo o sobre la meta de reposición, para trabajar con menos filas.",
     },
     {
       titulo: "ETo histórico y capacidad de turnos",
       texto: "ETo histórico",
       explicacion:
-        "«ETo histórico» son los valores de demanda de agua por mes que usa el automático; se pueden corregir. «Capacidad de turnos» son las horas de personal por sector y día: el automático no planifica más de lo que se puede atender.",
+        "«ETo histórico» son los valores de demanda de agua por mes que usa el automático; se pueden corregir. «Capacidad de turnos» compara las horas de personal de cada sector y día con las horas por regar; en rojo, las que faltan. Es una referencia: el automático no se limita por ella.",
     },
   ],
 
