@@ -11,6 +11,7 @@ import type {
   FertProducto,
   FertSector,
   OrigenCelda,
+  RiegosSemana,
   TurnosDatos,
 } from "@/api/types";
 
@@ -65,6 +66,17 @@ function escribir(key: string, data: unknown): void {
 }
 
 // ------------------------------------------------------------------ plan semana
+/** Días por semana de la última semana planificada así. */
+export function ultimosRiegosSemana(campoId: string): RiegosSemana | null {
+  const base = K_PLAN(campoId, "");
+  const lunes = Object.keys(localStorage).filter((k) => k.startsWith(base)).map((k) => k.slice(base.length));
+  for (const l of lunes.sort().reverse()) {
+    const c = leerPlan(campoId, l)?.config;
+    if (c?.modo === "semanal" && c.riegosSemana) return c.riegosSemana;
+  }
+  return null;
+}
+
 export const leerPlan = (campoId: string, lunes: string): PlanGuardado | null =>
   leer<PlanGuardado | null>(K_PLAN(campoId, lunes), null);
 

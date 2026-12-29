@@ -13,7 +13,7 @@ import { Calendar, ChevronLeft, ChevronRight, Droplet, LineChart, Undo2, Users, 
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, toneReposicion, VELO } from "@/design/tokens";
 import { CodigoBloque, GhostButton } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
-import { api } from "@/api";
+import { api, zonaDe } from "@/api";
 import type { AyudaContextual, Bloque, ModoAuto, OrigenCelda, RiegosSemana } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { useCampo } from "@/context/CampoProvider";
@@ -42,6 +42,7 @@ import {
   type MedidasGrilla,
   type TonoCelda,
 } from "./estiloGrilla";
+import { diasDeRiego } from "@/lib/planAuto";
 import { nulos, SECTORES, type Grupo, type ResultadoSemana } from "./planUtils";
 import type { PlanDeFecha } from "./hooks/useProgramaDiario";
 import type { UsePlanesSemanaResult } from "./hooks/usePlanesSemana";
@@ -1381,8 +1382,6 @@ function AutoPopover({
   const nSel = bloquesSel.size === 0 ? total : bloquesSel.size;
   const esFrec = modo === "frecuencia";
   const conRango = modo !== "historico";
-  // Con menos riegos que estos no hay cómo evitar más días secos seguidos.
-  const minRiegos = riegosMinimos(riegosSemana.maxSecos);
   const todosIds = () => sectores.flatMap((g) => g.bloques.map((b) => b.id));
   const [confirmarVaciar, setConfirmarVaciar] = useState(false);
 
@@ -1431,41 +1430,6 @@ function AutoPopover({
           </OpcionModo>
         </div>
 
-        {modo === "semanal" && (
-          <>
-            {(["poniente", "oriente"] as const).map((zona) => (
-              <div key={zona} style={{ borderBottom: `1px solid ${T.lineSoft}`, marginBottom: 10 }}>
-                <div style={{ ...rotulo, color: T.ink, fontWeight: 600 }}>{zona.toUpperCase()}</div>
-                <div style={rotulo}>DÍAS CON RIEGO</div>
-                <Numeros
-                  etiqueta={`días con riego, ${zona}`}
-                  valores={[1, 2, 3, 4, 5, 6, 7]}
-                  valor={riegosSemana[zona]}
-                  permitido={(n) => n >= minRiegos}
-                  onElegir={(n) => setRiegosSemana({ ...riegosSemana, [zona]: n })}
-                />
-                <div style={rotulo}>DÍAS SIN RIEGO</div>
-                <Numeros
-                  etiqueta={`días sin riego, ${zona}`}
-                  valores={[0, 1, 2, 3, 4, 5, 6]}
-                  valor={7 - riegosSemana[zona]}
-                  permitido={(n) => 7 - n >= minRiegos}
-                  onElegir={(n) => setRiegosSemana({ ...riegosSemana, [zona]: 7 - n })}
-                />
-              </div>
-            ))}
-            <div style={rotulo}>DÍAS SEGUIDOS SIN RIEGO, COMO MÁXIMO</div>
-            <Numeros
-              etiqueta="máximo de días seguidos sin riego"
-              valores={[1, 2, 3, 4]}
-              valor={riegosSemana.maxSecos}
-              onElegir={(maxSecos) => {
-                const min = riegosMinimos(maxSecos);
-                setRiegosSemana({ maxSecos, oriente: Math.max(min, riegosSemana.oriente), poniente: Math.max(min, riegosSemana.poniente) });
-              }}
-            />
-          </>
-        )}
         {esFrec && (
           <>
             <div style={rotulo}>CADA</div>
@@ -1491,14 +1455,16 @@ function AutoPopover({
             </div>
 
             <div style={{ ...rotulo, display: "flex", justifyContent: "space-between" }}>
-              <span>BLOQUES · {nSel} de {total}</span>
+              <span>{modo === "semanal" ? "BLOQUES" : `BLOQUES · ${nSel} de ${total}`}</span>
               <span style={{ display: "flex", gap: 10 }}>
-                <button
-                  onClick={() => setBloquesSel(new Set())}
-                  style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.water, background: "none", border: "none", cursor: "pointer" }}
-                >
-                  todos
-                </button>
+                {modo !== "semanal" && (
+                  <button
+                    onClick={() => setBloquesSel(new Set())}
+                    style={{ fontFamily: FONT_MONO, fontSize: 11, color: T.water, background: "none", border: "none", cursor: "pointer" }}
+                  >
+                    todos
+                  </button>
+                )}
                 <button
                   onClick={() => setConfirmarVaciar(true)}
                   title="borra lo planificado (no lo ya registrado) en el rango y bloques de arriba"
@@ -1553,6 +1519,9 @@ function AutoPopover({
                 </div>
               </div>
             )}
+            {modo === "semanal" ? (
+              <DiasPorBloque sectores={sectores} riegos={riegosSemana} setRiegos={setRiegosSemana} activo={activo} setBloquesSel={setBloquesSel} />
+            ) : (
             <div style={{ maxHeight: 168, overflowY: "auto", border: `1px solid ${T.lineSoft}`, borderRadius: 3, padding: "4px 6px", marginBottom: 10 }}>
               {sectores.map((g) => {
                 const todos = g.bloques.every((b) => activo(b.id));
@@ -1598,6 +1567,7 @@ function AutoPopover({
                 );
               })}
             </div>
+            )}
           </>
         ) : (
           <p style={{ fontFamily: FONT_SANS, fontSize: 11, color: T.muted, margin: "0 0 12px" }}>
@@ -1640,6 +1610,125 @@ function AutoPopover({
 
 /** Los riegos por semana con que alcanza para no pasar de `maxSecos` días seguidos sin riego. */
 const riegosMinimos = (maxSecos: number) => Math.ceil(7 / (maxSecos + 1));
+
+/**
+ * Días por semana de cada bloque: se elige un número y se tocan los bloques que
+ * lo llevan (o de a sector, zona o todos). Los que no se planifican quedan apagados.
+ */
+function DiasPorBloque({
+  sectores,
+  riegos,
+  setRiegos,
+  activo,
+  setBloquesSel,
+}: {
+  sectores: Grupo[];
+  riegos: RiegosSemana;
+  setRiegos: (r: RiegosSemana) => void;
+  activo: (id: string) => boolean;
+  setBloquesSel: (s: Set<string>) => void;
+}) {
+  /** Días con que se marca; 0 = no planificar. */
+  const [marca, setMarca] = useState(7);
+  // El automático necesita la zona del bloque (el Clonal no tiene).
+  const bloques = sectores.flatMap((g) => g.bloques.flatMap((b) => {
+    const zona = zonaDe(b);
+    return zona ? [{ id: b.id, codigo: b.codigo, sector: g.sector, zona }] : [];
+  }));
+  // Con menos riegos que estos no hay cómo evitar más días secos seguidos.
+  const min = riegosMinimos(riegos.maxSecos);
+  const diasDe = (b: (typeof bloques)[number]) => (activo(b.id) ? diasDeRiego(riegos, b) : 0);
+
+  const marcar = (cuales: typeof bloques) => {
+    const ids = new Set(cuales.map((b) => b.id));
+    const quedan = bloques.filter((b) => (ids.has(b.id) ? marca > 0 : activo(b.id)));
+    if (!quedan.length) return; // sin ninguno, la selección vacía significa «todos»
+    setBloquesSel(quedan.length === bloques.length ? new Set() : new Set(quedan.map((b) => b.id)));
+    if (marca) setRiegos({ ...riegos, bloques: { ...riegos.bloques, ...Object.fromEntries(cuales.map((b) => [b.id, marca])) } });
+  };
+  const cuenta = [7, 6, 5, 4, 3, 2, 1, 0].map((n) => [n, bloques.filter((b) => diasDe(b) === n).length]).filter(([, c]) => c > 0);
+  const enlace: React.CSSProperties = { fontFamily: FONT_MONO, fontSize: 11, color: T.water, background: "none", border: "none", cursor: "pointer", padding: 0 };
+
+  return (
+    <>
+      <div style={rotulo}>DÍAS CON RIEGO</div>
+      <Numeros etiqueta="días con riego" valores={[1, 2, 3, 4, 5, 6, 7]} valor={marca} permitido={(n) => n >= min} onElegir={setMarca} />
+      <div style={rotulo}>DÍAS SIN RIEGO</div>
+      <Numeros
+        etiqueta="días sin riego"
+        valores={[0, 1, 2, 3, 4, 5, 6]}
+        valor={marca ? 7 - marca : -1}
+        permitido={(n) => 7 - n >= min}
+        onElegir={(n) => setMarca(7 - n)}
+      />
+      <div style={{ ...rotulo, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "baseline" }}>
+        <span style={{ color: T.ink, fontWeight: 600 }}>{marca ? `MARCAR CON ${marca} DÍAS` : "NO PLANIFICAR"}</span>
+        <button onClick={() => marcar(bloques.filter((b) => b.zona === "PONIENTE"))} style={enlace}>poniente</button>
+        <button onClick={() => marcar(bloques.filter((b) => b.zona === "ORIENTE"))} style={enlace}>oriente</button>
+        <button onClick={() => (marca ? setMarca(0) : setMarca(7))} style={{ ...enlace, color: T.muted, marginLeft: "auto" }}>
+          {marca ? "no planificar" : "volver a marcar"}
+        </button>
+      </div>
+      <div style={{ maxHeight: 230, overflowY: "auto", border: `1px solid ${T.lineSoft}`, borderRadius: 3, padding: "4px 6px", marginBottom: 6 }}>
+        {sectores.map((g) => {
+          const suyos = bloques.filter((b) => b.sector === g.sector);
+          if (!suyos.length) return null;
+          return (
+            <div key={g.sector} style={{ marginBottom: 5 }}>
+              <button onClick={() => marcar(suyos)} style={{ ...enlace, fontWeight: 600, letterSpacing: 0.5, color: T.muted, padding: "2px 0" }}>
+                SECTOR {g.sector}
+              </button>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {suyos.map((b) => {
+                  const n = diasDe(b);
+                  const igual = n === marca;
+                  return (
+                    <button
+                      key={b.id}
+                      onClick={() => marcar([b])}
+                      aria-pressed={igual}
+                      aria-label={`${b.codigo}, ${n ? `${n} días` : "sin planificar"}`}
+                      style={{
+                        fontFamily: FONT_MONO,
+                        fontSize: 11,
+                        color: n ? T.ink : T.faint,
+                        background: igual && n ? T.cropSoft : T.bg,
+                        border: `1px solid ${igual && n ? T.crop : T.line}`,
+                        borderRadius: 2,
+                        padding: "2px 5px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {b.codigo} <b style={{ color: igual && n ? T.crop : T.muted }}>{n || "–"}</b>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ ...rotulo, marginBottom: 10 }}>{cuenta.map(([n, c]) => (n ? `${n} días: ${c}` : `sin planificar: ${c}`)).join(" · ")}</div>
+      <div style={rotulo}>DÍAS SEGUIDOS SIN RIEGO, COMO MÁXIMO</div>
+      <Numeros
+        etiqueta="máximo de días seguidos sin riego"
+        valores={[1, 2, 3, 4]}
+        valor={riegos.maxSecos}
+        onElegir={(maxSecos) => {
+          const m = riegosMinimos(maxSecos);
+          const sube = (n: number) => Math.max(m, n);
+          setRiegos({
+            maxSecos,
+            oriente: sube(riegos.oriente),
+            poniente: sube(riegos.poniente),
+            bloques: Object.fromEntries(Object.entries(riegos.bloques ?? {}).map(([id, n]) => [id, sube(n)])),
+          });
+          if (marca) setMarca(sube(marca));
+        }}
+      />
+    </>
+  );
+}
 
 /** Fila de números para elegir uno. */
 function Numeros({

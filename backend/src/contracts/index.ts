@@ -150,11 +150,13 @@ export type ColorCelda = "rojo" | "amarillo" | "azul" | "verde";
 export type OrigenCelda = "auto" | "manual";
 export type ModoAuto = "frecuencia" | "historico" | "semanal";
 
-/** Modo "semanal": cuántos riegos por semana lleva cada zona y cuántos días seguidos aguanta sin regar. */
+/** Modo "semanal": cuántos días por semana riega cada bloque y cuántos seguidos aguanta sin regar. */
 export interface RiegosSemana {
   oriente: number;
   poniente: number;
   maxSecos: number;
+  /** Días de cada bloque (id -> 1-7); el que no está lleva los de su zona. */
+  bloques?: Record<string, number>;
 }
 
 export interface AnotacionCelda {

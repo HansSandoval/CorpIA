@@ -7,28 +7,28 @@ import { useEffect, useState } from "react";
 import { api } from "@/api";
 import type { Bloque, ModoAuto, OrigenCelda, PlanSemana, RiegosSemana } from "@/api";
 import type { Semana } from "@/lib/semana";
+import { useAsync } from "@/lib/useAsync";
 import { mergeAuto, nulos, type ResultadoSemana } from "../planUtils";
 
 export function useAutoPlan(params: {
   campoId: string;
   semanas: Semana[];
   bloques: Bloque[];
-  planes: Record<string, PlanSemana>;
   planesRef: React.MutableRefObject<Record<string, PlanSemana>>;
   guardarAhora: (lunes: string) => Promise<void>;
   actualizar: (lunes: string, mut: (p: PlanSemana) => PlanSemana) => void;
   ofrecerDeshacer: (texto: string, antes: (PlanSemana | undefined)[]) => void;
 }) {
-  const { campoId, semanas, bloques, planes, planesRef, guardarAhora, actualizar, ofrecerDeshacer } = params;
+  const { campoId, semanas, bloques, planesRef, guardarAhora, actualizar, ofrecerDeshacer } = params;
   const clavesSemanas = semanas.map((s) => s.lunes).join(",");
 
   const [autoAbierto, setAutoAbierto] = useState(false);
   const [modoAuto, setModoAuto] = useState<ModoAuto>("historico");
   const [frecuenciaDias, setFrecuenciaDias] = useState(2);
-  // Mientras no se elija otra cosa, lo último guardado en las semanas a la vista.
+  // Mientras no se elija otra cosa, lo que se usó la última vez.
   const [riegosElegidos, setRiegosSemana] = useState<RiegosSemana | null>(null);
-  const riegosSemana =
-    riegosElegidos ?? semanas.map((s) => planes[s.lunes]?.config.riegosSemana).find((r) => r) ?? { oriente: 6, poniente: 7, maxSecos: 1 };
+  const ultimos = useAsync(() => api.riegosSemana(campoId), [campoId]);
+  const riegosSemana = riegosElegidos ?? ultimos.data?.riegosSemana ?? { oriente: 6, poniente: 7, maxSecos: 1 };
   const [rango, setRango] = useState<{ desde: string; hasta: string }>({ desde: "", hasta: "" });
   const [bloquesSel, setBloquesSel] = useState<Set<string>>(new Set());
   const [conflicto, setConflicto] = useState<ResultadoSemana[] | null>(null);

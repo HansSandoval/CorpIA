@@ -16,6 +16,7 @@ import type {
   PlanSemanaInput,
   ResumenCampo,
   RiegoLargoBloque,
+  RiegosSemana,
   SemanaDatos,
 } from "../contracts";
 
@@ -145,6 +146,10 @@ export class PlanificacionService {
     // La versión que se devuelve es la que ESTE guardado escribió: si otro guardó justo después, el
     // próximo guardado de este cliente choca (409) en vez de pisarlo.
     return version ? { ...semana, actualizadoEn: version } : semana;
+  }
+
+  ultimosRiegosSemana(campoId: string): Promise<RiegosSemana | null> {
+    return this.store.ultimosRiegosSemana(campoId);
   }
 
   // --------------------------------------------------------------- automático

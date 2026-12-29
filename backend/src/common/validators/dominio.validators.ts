@@ -149,6 +149,16 @@ export const IsRecordOfHoras = validador(
   `debe ser un objeto cuyos valores sean horas (0-${HORAS_MAX})`,
 );
 
+/** `Record<string, number>` — días de riego por semana de cada bloque: enteros 1-7. */
+export const IsRecordOfDias = validador(
+  "isRecordOfDias",
+  (v) =>
+    esObjetoPlano(v) &&
+    Object.keys(v).length <= 1000 &&
+    Object.entries(v).every(([k, n]) => k.length <= 64 && Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 7),
+  "debe ser un objeto cuyos valores sean días por semana (1-7)",
+);
+
 /** `Record<string, {color: ColorCelda|null, nota: string}>` — `anotaciones`. */
 export const IsRecordOfAnotaciones = validador(
   "isRecordOfAnotaciones",

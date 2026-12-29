@@ -88,7 +88,10 @@ function evitarFinDeSemana(
   }
 }
 
-/** Modo "semanal": riegos por semana de cada zona, sin pasar de `maxSecos` días seguidos sin riego. */
+/** Modo "semanal": cuántos días por semana riega un bloque. */
+export const diasDeRiego = (r: RiegosSemana, b: Pick<BloqueAuto, "id" | "zona">) =>
+  r.bloques?.[b.id] ?? (b.zona === "ORIENTE" ? r.oriente : r.poniente);
+const grupoDe = (r: RiegosSemana, b: BloqueAuto) => `${b.sector}|${diasDeRiego(r, b)}`;
 const veces = (m: number) => Array.from({ length: 7 }, (_, d) => (m >> d) & 1).reduce((a, b) => a + b, 0);
 const riegaEl = (m: number, d: number) => ((m >> d) & 1) === 1;
 /** Las 128 combinaciones de días de una semana (bit 0 = lunes). */
@@ -121,15 +124,15 @@ function mejorMascara(opciones: number[], puntaje: (m: number) => number[]): num
 }
 
 /**
- * Días de riego de cada sector y zona (todos los bloques de un grupo descansan
- * el mismo día). El descanso de cada grupo va donde la semana está más cargada,
+ * Días de riego de los bloques de un sector con la misma cantidad (todos los de
+ * un grupo descansan el mismo día). El descanso de cada grupo va donde la semana está más cargada,
  * para que ningún día junte todo el riego; a igual carga, el fin de semana.
  */
 function repartirDescansos(bloques: BloqueAuto[], r: RiegosSemana): Map<string, number> {
-  const grupos = new Map<string, { zona: BloqueAuto["zona"]; peso: number }>();
+  const grupos = new Map<string, { n: number; peso: number }>();
   for (const b of bloques) {
-    const k = `${b.sector}|${b.zona}`;
-    const g = grupos.get(k) ?? { zona: b.zona, peso: 0 };
+    const k = grupoDe(r, b);
+    const g = grupos.get(k) ?? { n: diasDeRiego(r, b), peso: 0 };
     g.peso += b.horasNormales * b.caudalLs;
     grupos.set(k, g);
   }
@@ -137,8 +140,7 @@ function repartirDescansos(bloques: BloqueAuto[], r: RiegosSemana): Map<string, 
   const out = new Map<string, number>();
   const orden = [...grupos.entries()].sort(([ka, a], [kb, b]) => b.peso - a.peso || ka.localeCompare(kb));
   for (const [k, g] of orden) {
-    const n = g.zona === "ORIENTE" ? r.oriente : r.poniente;
-    const mascara = mejorMascara(MASCARAS.filter((m) => veces(m) === n), (m) => [
+    const mascara = mejorMascara(MASCARAS.filter((m) => veces(m) === g.n), (m) => [
       // La semana se repite: los secos del domingo siguen con los del lunes.
       secosDeMas(m, 0, secosAlPartir(m) % 7, r.maxSecos),
       carga.reduce((a, c, d) => a + (c + (riegaEl(m, d) ? g.peso : 0)) ** 2, 0),
@@ -204,9 +206,9 @@ export function generarPlanAuto(e: EntradaAuto): AutoPlanResultado {
     }
 
     if (e.modo === "semanal" && descansos && e.riegosSemana) {
-      const grupo = descansos.get(`${b.sector}|${b.zona}`)!;
+      const grupo = descansos.get(grupoDe(e.riegosSemana, b))!;
       const { maxSecos } = e.riegosSemana;
-      const n = b.zona === "ORIENTE" ? e.riegosSemana.oriente : e.riegosSemana.poniente;
+      const n = diasDeRiego(e.riegosSemana, b);
       const enRango = [0, 1, 2, 3, 4, 5, 6].filter((d) => dias[d] >= desde && dias[d] <= hasta);
       const cuenta = (m: number) => enRango.filter((d) => riegaEl(m, d)).length;
       // Con el rango cortado, a los días que quedan les tocan los riegos que ahí caen, no los de toda la semana.

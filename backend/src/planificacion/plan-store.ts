@@ -57,12 +57,14 @@ const RAIZ = process.env.DATA_DIR ?? join(__dirname, "..", "..", ".data");
 const claveArchivo = (s: string) => s.replace(/[^\w.-]/g, "_");
 const nulos = <T>(): T[] => new Array(7).fill(null) as T[];
 const aJson = (r: RiegosSemana | null | undefined) =>
-  r ? { oriente: r.oriente, poniente: r.poniente, maxSecos: r.maxSecos } : Prisma.DbNull;
+  r ? { oriente: r.oriente, poniente: r.poniente, maxSecos: r.maxSecos, ...(r.bloques && { bloques: r.bloques }) } : Prisma.DbNull;
 /** JSON de la columna -> riegos por semana; null si no tiene la forma esperada (la API no la deja guardar así). */
 const aRiegosSemana = (v: unknown): RiegosSemana | null => {
   const r = v as RiegosSemana | null;
   const entre = (n: unknown, max: number) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= max;
-  return entre(r?.oriente, 7) && entre(r?.poniente, 7) && entre(r?.maxSecos, 6) ? r : null;
+  if (!r || !entre(r.oriente, 7) || !entre(r.poniente, 7) || !entre(r.maxSecos, 6)) return null;
+  const bloques = Object.entries(r.bloques ?? {}).filter(([, n]) => entre(n, 7));
+  return { oriente: r.oriente, poniente: r.poniente, maxSecos: r.maxSecos, ...(bloques.length && { bloques: Object.fromEntries(bloques) }) };
 };
 const a7 = <T>(v: unknown): (T | null)[] => {
   const arr = Array.isArray(v) ? (v as (T | null)[]) : [];
@@ -119,6 +121,18 @@ export class PlanStore {
       if (uuid) return this.leerPlanPrisma(uuid, lunes);
     }
     return this.leerArchivo<PlanGuardado | null>(this.archivoPlan(campoId, lunes), null);
+  }
+
+  /** Los días por semana de la última semana planificada así (null = nunca, o en modo archivo). */
+  async ultimosRiegosSemana(campoId: string): Promise<RiegosSemana | null> {
+    const uuid = (await this.conPrisma()) ? await this.campoUuid(campoId) : null;
+    if (!uuid) return null;
+    const p = await this.prisma.planSemana.findFirst({
+      where: { campoId: uuid, modo: "semanal", riegosSemana: { not: Prisma.DbNull } },
+      orderBy: { lunes: "desc" },
+      select: { riegosSemana: true },
+    });
+    return aRiegosSemana(p?.riegosSemana);
   }
 
   /** Devuelve la versión que quedó escrita (sin ella en modo archivo). */

@@ -1,4 +1,5 @@
 import { generarPlanAuto, type BloqueAuto, type EntradaAuto } from "./plan-auto.logic";
+import type { RiegosSemana } from "../contracts";
 
 // LUN 7 .. DOM 13 sept 2026 — la misma semana usada en el resto del proyecto.
 const DIAS = ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10", "2026-09-11", "2026-09-12", "2026-09-13"];
@@ -138,7 +139,7 @@ describe("generarPlanAuto — riegos por semana", () => {
   const bloques = SECTORES.flatMap((sector) =>
     (["ORIENTE", "PONIENTE"] as const).flatMap((zona) => [1, 2, 3].map((n) => bloque({ id: `${sector}${n}${zona[0]}`, zona, sector }))),
   );
-  const generar = (riegosSemana: { oriente: number; poniente: number; maxSecos: number }, x: Partial<EntradaAuto> = {}) =>
+  const generar = (riegosSemana: RiegosSemana, x: Partial<EntradaAuto> = {}) =>
     generarPlanAuto(entrada({ modo: "semanal", riegosSemana, bloques, ...x }));
   const dias = (fila: (number | null)[]) => fila.flatMap((h, d) => (h ? [d] : []));
   /** Racha más larga sin riego si la semana se repite. */
@@ -163,6 +164,18 @@ describe("generarPlanAuto — riegos por semana", () => {
     const descanso = (s: string) => [1, 2, 3].map((n) => res.horas[`${s}${n}O`].findIndex((h) => h == null));
     for (const s of SECTORES) expect(new Set(descanso(s)).size).toBe(1);
     expect(SECTORES.map((s) => descanso(s)[0]).sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it("cada bloque puede llevar sus propios días, aunque sea de la otra zona", () => {
+    const propios = { "6251O": 7, "6502O": 5, "7001P": 6 };
+    const res = generar({ oriente: 6, poniente: 7, maxSecos: 1, bloques: propios });
+    for (const b of bloques) {
+      const n = (propios as Record<string, number>)[b.id] ?? (b.zona === "ORIENTE" ? 6 : 7);
+      expect(dias(res.horas[b.id])).toHaveLength(n);
+      expect(racha(res.horas[b.id])).toBeLessThanOrEqual(1);
+    }
+    // En un sector, los que llevan los mismos días descansan juntos, sean de Oriente o Poniente.
+    expect(dias(res.horas["7001P"])).toEqual(dias(res.horas["7001O"]));
   });
 
   it("con dos días secos permitidos alcanzan 3 riegos", () => {

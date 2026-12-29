@@ -36,6 +36,7 @@ import type {
   ResumenCampo,
   RiegoLargoBloque,
   RiegoLargoInput,
+  RiegosSemana,
   SemanaDatos,
   FertAjustesInput,
   ResultadoImportacionFert,
@@ -175,6 +176,12 @@ export const api = {
     return USE_MOCK
       ? conMock((mock) => mock.mockGuardarPlan(campoId, input), 0)
       : send("PUT", `/campos/${campoId}/planificacion/semana`, input);
+  },
+  /** Días por semana de cada bloque la última vez que se planificó así (null = nunca). */
+  riegosSemana(campoId: string): Promise<{ riegosSemana: RiegosSemana | null }> {
+    return USE_MOCK
+      ? conMock((mock) => mock.mockRiegosSemana(campoId))
+      : http(`/campos/${campoId}/planificacion/riegos-semana`);
   },
   autoPlan(campoId: string, req: AutoPlanRequest): Promise<AutoPlanResultado> {
     return USE_MOCK

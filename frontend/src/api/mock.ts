@@ -39,6 +39,7 @@ import {
   leerPlan,
   leerProgramaDiario,
   leerRiegoLargo,
+  ultimosRiegosSemana,
   type PlanGuardado,
 } from "@/lib/planStore";
 import type {
@@ -723,6 +724,8 @@ function mockComparacionBase(campoId: string, desdeIso: string, hastaIso: string
 export function mockEnviarResumen(): EnviarResumenResultado {
   return { enviados: 0, smtpConfigurado: false };
 }
+
+export const mockRiegosSemana = (campoId: string) => ({ riegosSemana: ultimosRiegosSemana(campoId) });
 
 export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlanResultado {
   const { lunes, dias } = semanaDe(req.lunes);

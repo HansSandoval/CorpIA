@@ -213,6 +213,18 @@ jest.setTimeout(60_000);
       expect((await get(`/planificacion/semana?lunes=${LUNES[0]}`).expect(200)).body.config.riegosSemana).toBeNull();
     });
 
+    it("los días de cada bloque se guardan y se recuerdan para la próxima semana", async () => {
+      const ultimos = async () => (await get("/planificacion/riegos-semana").expect(200)).body.riegosSemana;
+      const con = (bloques: object) => ({ riegosSemana: { oriente: 6, poniente: 7, maxSecos: 1, bloques } });
+      const r = (await put("/planificacion/semana", semana(LUNES[1], 2, con({ "6251O": 7, "6001P": 5 }))).expect(200)).body;
+      expect(r.config.riegosSemana.bloques).toEqual({ "6251O": 7, "6001P": 5 });
+      await put("/planificacion/semana", semana(LUNES[0], 2, con({ "6251O": 4 }))).expect(200);
+      await put("/planificacion/semana", semana(LUNES[2], 2, { modo: "historico" })).expect(200);
+      expect(await ultimos()).toEqual({ oriente: 6, poniente: 7, maxSecos: 1, bloques: { "6251O": 7, "6001P": 5 } });
+      for (const malo of [{ "6251O": 0 }, { "6251O": 8 }, { "6251O": 2.5 }, { "6251O": "7" }, [7]])
+        await put("/planificacion/semana", semana(LUNES[0], 2, con(malo))).expect(400);
+    });
+
     it("una anotación fuera de la semana no bota el guardado, y un turno repetido se rechaza", async () => {
       await put("/planificacion/semana", { ...semana(LUNES[0], 2), anotaciones: { "6001P|99999": { color: "rojo", nota: "" } } }).expect(200);
       const t = { orden: 1, bloques: ["6001P"] };

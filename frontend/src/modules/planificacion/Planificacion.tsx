@@ -38,7 +38,6 @@ export function Planificacion() {
     campoId,
     semanas,
     bloques,
-    planes: plan.planes,
     planesRef: plan.planesRef,
     guardarAhora: plan.guardarAhora,
     actualizar: plan.actualizar,

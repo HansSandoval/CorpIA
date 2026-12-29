@@ -6,11 +6,12 @@ import {
   IsRecordOf7NullableHoras,
   IsRecordOf7Origen,
   IsRecordOfAnotaciones,
+  IsRecordOfDias,
   IsRecordOfNullableDiaIndex,
 } from "../../common/validators/dominio.validators";
 import type { AnotacionCelda, OrigenCelda } from "../../contracts";
 
-/** Riegos por semana de cada zona (modo "semanal"). */
+/** Días de riego por semana de cada zona y bloque (modo "semanal"). */
 export class RiegosSemanaDto {
   @IsInt()
   @Min(1)
@@ -26,6 +27,10 @@ export class RiegosSemanaDto {
   @Min(1)
   @Max(6)
   maxSecos!: number;
+
+  @IsOptional()
+  @IsRecordOfDias()
+  bloques?: Record<string, number>;
 }
 
 export class ConfigAutoDto {

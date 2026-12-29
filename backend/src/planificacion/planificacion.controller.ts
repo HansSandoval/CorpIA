@@ -42,6 +42,12 @@ export class PlanificacionController {
     return this.planificacion.auto(campoId, body);
   }
 
+  /** Días por semana de cada bloque la última vez que se planificó así, para no marcarlos de nuevo. */
+  @Get("planificacion/riegos-semana")
+  async riegosSemana(@Param("campoId") campoId: string) {
+    return { riegosSemana: await this.planificacion.ultimosRiegosSemana(campoId) };
+  }
+
   // ------------------------------------------------------------- ETo histórico
 
   @Get("planificacion/eto-historico")

@@ -43,7 +43,7 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
       titulo: "Planificar automático",
       texto: "Planificar automático",
       explicacion:
-        "Reparte los riegos solo. Se elige cómo: «histórico ETo», según la demanda de agua del mes y el % de reposición de cada zona; «frecuencia fija», cada tantos días; o «días por semana», cuántos días se riega y cuántos no en Poniente y Oriente, y cuántos seguidos pueden quedar sin riego (los sectores descansan en días distintos). Antes de reemplazar algo escrito a mano, pregunta. Después se puede corregir cualquier celda.",
+        "Reparte los riegos solo. Se elige cómo: «histórico ETo», según la demanda de agua del mes y el % de reposición de cada zona; «frecuencia fija», cada tantos días; o «días por semana»: se elige un número de días y se tocan los bloques que lo llevan (o el sector, Poniente u Oriente completos); las marcas quedan para la próxima vez. También se elige cuántos días seguidos pueden quedar sin riego. Antes de reemplazar algo escrito a mano, pregunta. Después se puede corregir cualquier celda.",
       consejo: "Planifica primero la semana: la programación diaria y la fertilización salen de estos riegos.",
     },
     {
