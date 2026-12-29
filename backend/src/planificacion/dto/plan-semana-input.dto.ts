@@ -10,14 +10,38 @@ import {
 } from "../../common/validators/dominio.validators";
 import type { AnotacionCelda, OrigenCelda } from "../../contracts";
 
+/** Riegos por semana de cada zona (modo "semanal"). */
+export class RiegosSemanaDto {
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  oriente!: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  poniente!: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(6)
+  maxSecos!: number;
+}
+
 export class ConfigAutoDto {
-  @IsIn(["frecuencia", "historico"])
-  modo!: "frecuencia" | "historico";
+  @IsIn(["frecuencia", "historico", "semanal"])
+  modo!: "frecuencia" | "historico" | "semanal";
 
   @IsInt()
   @Min(1)
   @Max(60)
   frecuenciaDias!: number;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => RiegosSemanaDto)
+  riegosSemana?: RiegosSemanaDto | null;
 }
 
 /** Cuerpo del `PUT /campos/:campoId/planificacion/semana`. */

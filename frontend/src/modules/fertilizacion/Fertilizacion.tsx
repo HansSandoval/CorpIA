@@ -251,6 +251,7 @@ function OrdenDelDia({
     const auto = await api.programaDiarioAuto(campoId, {
       fecha,
       bloquesPorSector,
+      horasPorBloque: Object.fromEntries(bloques.map((b) => [b.codigo, horasRiego[b.id] ?? 0])),
       horas,
     });
     return auto.turnos.map((t) => ({ ...t, horaInicio: horas[t.orden] }));
@@ -265,7 +266,10 @@ function OrdenDelDia({
   const filas = useMemo(() => {
     const restantes = planQ.data ? contarRiegosRestantes(planQ.data, fecha) : undefined;
     const todas = ordenDelDia(f, bloques, horasRiego, fecha, restantes);
-    const clave = (x: FilaOrden) => `${horaDe.get(x.bloque.codigo) ?? "99"}|${x.bloque.codigo}`;
+    // En el orden del programa: la madrugada va después de las 23:00.
+    const horas = (progQ.data ?? []).map((t) => t.horaInicio);
+    const posicion = (codigo: string) => (horaDe.has(codigo) ? horas.indexOf(horaDe.get(codigo)!) : 99);
+    const clave = (x: FilaOrden) => `${String(posicion(x.bloque.codigo)).padStart(2, "0")}|${x.bloque.codigo}`;
     return todas.sort((a, b) => clave(a).localeCompare(clave(b)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f, bloques, clavePlan, planQ.data, fecha, horaDe]);

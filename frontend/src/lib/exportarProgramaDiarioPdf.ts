@@ -9,7 +9,7 @@
  * el texto va en negro puro (no gris) para que se vea bien impreso.
  */
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import autoTable, { type RowInput } from "jspdf-autotable";
 import type { Bloque } from "@/api";
 import { fechaCompleta } from "@/lib/semana";
 import { logoPng } from "@/lib/logo";
@@ -29,7 +29,7 @@ export async function exportarProgramaDiarioPdf(
   campo: string,
   nota: string,
 ) {
-  const { sectoresUsados, filas } = prepararExport(turnos, bloques);
+  const { sectoresUsados, filas } = prepararExport(fecha, turnos, bloques);
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const anchoPagina = doc.internal.pageSize.getWidth();
   const margen = 34;
@@ -72,7 +72,12 @@ export async function exportarProgramaDiarioPdf(
   autoTable(doc, {
     startY: y,
     head: [["HRS", ...sectoresUsados, "LTS/SG"]],
-    body: filas.map((f) => [f.horaInicio, ...f.porSector.map((c) => c ?? ""), f.totalLs > 0 ? f.totalLs.toFixed(1) : ""]),
+    body: filas.flatMap((f): RowInput[] => [
+      ...(f.cambioDia
+        ? [[{ content: fechaCompleta(f.cambioDia), colSpan: sectoresUsados.length + 2, styles: { fontStyle: "bold" as const, fillColor: [255, 255, 255] as [number, number, number] } }]]
+        : []),
+      [f.horaInicio, ...f.porSector.map((c) => c ?? ""), f.totalLs > 0 ? f.totalLs.toFixed(1) : ""],
+    ]),
     styles: {
       halign: "center",
       valign: "middle",

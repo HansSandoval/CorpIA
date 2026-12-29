@@ -8,6 +8,10 @@
  *                pone un riego cuando el acumulado alcanza `mmPorRiego`
  *                (la lógica de la hoja "Programa riego Paltos LR").
  *
+ *   semanal    : N riegos por semana en cada zona, sin pasar de `maxSecos` días
+ *                seguidos sin riego. El descanso es por sector, repartido en
+ *                la semana.
+ *
  * Planifica LOS 7 DÍAS de la semana. Un día que ya tiene un riego registrado
  * (origen null + valor: dato real de terreno / ICC) se conserva y no se toca.
  * Un día editado a mano (origen "manual") se re-propone pero se lista en
@@ -22,11 +26,13 @@
  * (u cerrados) esa semana el riego se queda en el fin de semana — ahí sí
  * es estrictamente necesario, no queda otro día disponible.
  */
-import type { AutoPlanResultado, ModoAuto, OrigenCelda } from "../contracts";
+import type { AutoPlanResultado, ModoAuto, OrigenCelda, RiegosSemana } from "../contracts";
 
 export interface BloqueAuto {
   id: string;
   zona: "ORIENTE" | "PONIENTE";
+  sector: string;
+  caudalLs: number;
   mmPorRiego: number; // pp_sistema × horas_normales
   horasNormales: number;
 }
@@ -41,6 +47,8 @@ export interface EntradaAuto {
   dias: string[]; // 7 ISO, lunes→domingo
   modo: ModoAuto;
   frecuenciaDias: number;
+  /** Con modo "semanal". */
+  riegosSemana?: RiegosSemana;
   bloques: BloqueAuto[];
   /** zona -> (mes 1-12 -> % reposición, fracción) */
   pctReposicion: Record<string, Record<number, number>>;
@@ -94,6 +102,69 @@ function evitarFinDeSemana(
   }
 }
 
+/** Modo "semanal": riegos por semana de cada zona, sin pasar de `maxSecos` días seguidos sin riego. */
+const veces = (m: number) => Array.from({ length: 7 }, (_, d) => (m >> d) & 1).reduce((a, b) => a + b, 0);
+const riegaEl = (m: number, d: number) => ((m >> d) & 1) === 1;
+/** Las 128 combinaciones de días de una semana (bit 0 = lunes). */
+const MASCARAS = Array.from({ length: 128 }, (_, m) => m);
+
+/** Días secos que pasan del máximo, con `antes` días secos ya corridos al llegar el lunes y `despues` los que siguen al domingo. */
+function secosDeMas(m: number, antes: number, despues: number, max: number): number {
+  let seguidos = antes;
+  let demas = 0;
+  for (let d = 0; d < 7; d++) {
+    if (riegaEl(m, d)) {
+      demas += Math.max(0, seguidos - max);
+      seguidos = 0;
+    } else seguidos++;
+  }
+  return demas + Math.max(0, seguidos + despues - max);
+}
+const secosAlPartir = (m: number) => (m ? Math.log2(m & -m) : 7);
+
+/** El primero con el puntaje más bajo, comparando los puntajes elemento a elemento. */
+function mejorMascara(opciones: number[], puntaje: (m: number) => number[]): number {
+  let mejor = opciones[0];
+  let pMejor = puntaje(mejor);
+  for (const m of opciones.slice(1)) {
+    const p = puntaje(m);
+    const i = p.findIndex((x, k) => Math.abs(x - pMejor[k]) > 1e-9);
+    if (i >= 0 && p[i] < pMejor[i]) [mejor, pMejor] = [m, p];
+  }
+  return mejor;
+}
+
+/**
+ * Días de riego de cada sector y zona (todos los bloques de un grupo descansan
+ * el mismo día). El descanso de cada grupo va donde la semana está más cargada,
+ * para que ningún día junte todo el riego; a igual carga, el fin de semana.
+ */
+function repartirDescansos(bloques: BloqueAuto[], r: RiegosSemana): Map<string, number> {
+  const grupos = new Map<string, { zona: BloqueAuto["zona"]; peso: number }>();
+  for (const b of bloques) {
+    const k = `${b.sector}|${b.zona}`;
+    const g = grupos.get(k) ?? { zona: b.zona, peso: 0 };
+    g.peso += b.horasNormales * b.caudalLs;
+    grupos.set(k, g);
+  }
+  const carga = new Array<number>(7).fill(0);
+  const out = new Map<string, number>();
+  const orden = [...grupos.entries()].sort(([ka, a], [kb, b]) => b.peso - a.peso || ka.localeCompare(kb));
+  for (const [k, g] of orden) {
+    const n = g.zona === "ORIENTE" ? r.oriente : r.poniente;
+    const mascara = mejorMascara(MASCARAS.filter((m) => veces(m) === n), (m) => [
+      // La semana se repite: los secos del domingo siguen con los del lunes.
+      secosDeMas(m, 0, secosAlPartir(m) % 7, r.maxSecos),
+      carga.reduce((a, c, d) => a + (c + (riegaEl(m, d) ? g.peso : 0)) ** 2, 0),
+      Number(riegaEl(m, 6)),
+      Number(riegaEl(m, 5)),
+    ]);
+    for (let d = 0; d < 7; d++) if (riegaEl(mascara, d)) carga[d] += g.peso;
+    out.set(k, mascara);
+  }
+  return out;
+}
+
 export function generarPlanAuto(e: EntradaAuto): AutoPlanResultado {
   const { dias } = e;
   const lunes = dias[0];
@@ -106,6 +177,10 @@ export function generarPlanAuto(e: EntradaAuto): AutoPlanResultado {
   const origen: Record<string, (OrigenCelda | null)[]> = {};
   const riegoLargoDia: Record<string, number | null> = {};
   const conflictos: { bloqueId: string; dia: number }[] = [];
+  const descansos =
+    e.modo === "semanal" && e.riegosSemana
+      ? repartirDescansos(e.bloques.filter((b) => !filtro || filtro.has(b.id)), e.riegosSemana)
+      : null;
 
   for (const b of e.bloques) {
     const prev = e.horasActuales[b.id] ?? nulos();
@@ -140,7 +215,41 @@ export function generarPlanAuto(e: EntradaAuto): AutoPlanResultado {
     const ur = e.ultimoRiego[b.id];
     const ancla = ur && ur > piso ? ur : piso;
 
-    if (e.modo === "frecuencia") {
+    // Riego largo: el día `próximo` (calculado, o fijado a mano) si cae en la
+    // semana (o vencido hasta 7 días antes → primer día de la semana).
+    const rl = e.riegoLargo[b.id];
+    const prox = rl?.proximo;
+    let largoIdx: number | null = null;
+    if (prox) {
+      if (prox >= lunes && prox <= domingo) largoIdx = diasEntre(lunes, prox);
+      else if (prox < lunes && diasEntre(prox, lunes) <= 7) largoIdx = 0;
+    }
+
+    if (e.modo === "semanal" && descansos && e.riegosSemana) {
+      const grupo = descansos.get(`${b.sector}|${b.zona}`)!;
+      const { maxSecos } = e.riegosSemana;
+      const n = b.zona === "ORIENTE" ? e.riegosSemana.oriente : e.riegosSemana.poniente;
+      const enRango = [0, 1, 2, 3, 4, 5, 6].filter((d) => dias[d] >= desde && dias[d] <= hasta);
+      const cuenta = (m: number) => enRango.filter((d) => riegaEl(m, d)).length;
+      // Con el rango cortado, a los días que quedan les tocan los riegos que ahí caen, no los de toda la semana.
+      const meta = enRango.length === 7 ? n : cuenta(grupo);
+      // Días sin riego que ya lleva al llegar el lunes (sin dato reciente no se inventa).
+      const desdeUltimo = ur ? diasEntre(ur, lunes) - 1 : null;
+      const antes = desdeUltimo !== null && desdeUltimo >= 0 && desdeUltimo < 7 ? desdeUltimo : 0;
+      const fijo = (d: number): boolean | null =>
+        !abierto(d) ? (prev[d] ?? 0) > 0 : d === largoIdx ? true : null;
+      const opciones = MASCARAS.filter((m) => dias.every((_, d) => fijo(d) === null || fijo(d) === riegaEl(m, d)));
+      const mascara = mejorMascara(opciones, (m) => [
+        secosDeMas(m, antes, secosAlPartir(grupo) % 7, maxSecos),
+        Math.abs(cuenta(m) - meta),
+        veces(m ^ grupo),
+      ]);
+      for (let d = 0; d < 7; d++) {
+        if (!abierto(d) || !riegaEl(mascara, d) || b.horasNormales <= 0) continue;
+        fila[d] = b.horasNormales;
+        filaOrigen[d] = "auto";
+      }
+    } else if (e.modo === "frecuencia") {
       const n = Math.max(1, Math.round(e.frecuenciaDias));
       // Base: último riego real dentro de la semana si lo hay, si no el ancla.
       let base = ancla;
@@ -181,26 +290,14 @@ export function generarPlanAuto(e: EntradaAuto): AutoPlanResultado {
         dia = sumarDias(dia, 1);
       }
     }
-    evitarFinDeSemana(fila, filaOrigen, abierto);
+    // En "semanal" el fin de semana ya entró en el reparto.
+    if (e.modo !== "semanal") evitarFinDeSemana(fila, filaOrigen, abierto);
 
-    // Riego largo: el día `próximo` (calculado, o fijado a mano) si cae en la
-    // semana (o vencido hasta 7 días antes → primer día de la semana).
-    const rl = e.riegoLargo[b.id];
-    let largoIdx: number | null = null;
-    if (rl?.proximo) {
-      const prox = rl.proximo;
-      if (prox >= lunes && prox <= domingo) largoIdx = diasEntre(lunes, prox);
-      else if (prox < lunes && diasEntre(prox, lunes) <= 7) largoIdx = 0;
-      if (largoIdx != null && largoIdx >= 0 && largoIdx <= 6) {
-        if (abierto(largoIdx)) {
-          const h = rl.horas ?? (b.horasNormales ? b.horasNormales * 2 : null);
-          if (h != null) {
-            fila[largoIdx] = h;
-            filaOrigen[largoIdx] = "auto";
-          }
-        }
-      } else {
-        largoIdx = null;
+    if (largoIdx !== null && abierto(largoIdx)) {
+      const h = rl.horas ?? (b.horasNormales ? b.horasNormales * 2 : null);
+      if (h != null) {
+        fila[largoIdx] = h;
+        filaOrigen[largoIdx] = "auto";
       }
     }
     riegoLargoDia[b.id] = largoIdx;

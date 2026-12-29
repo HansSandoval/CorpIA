@@ -5,7 +5,7 @@ const DIAS = ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10", "2026-09-1
 const [LUN, MAR, MIE, JUE, VIE, SAB, DOM] = [0, 1, 2, 3, 4, 5, 6];
 
 function bloque(overrides: Partial<BloqueAuto> = {}): BloqueAuto {
-  return { id: "b1", zona: "ORIENTE", mmPorRiego: 4, horasNormales: 2, ...overrides };
+  return { id: "b1", zona: "ORIENTE", sector: "600", caudalLs: 10, mmPorRiego: 4, horasNormales: 2, ...overrides };
 }
 
 function entrada(overrides: Partial<EntradaAuto> = {}): EntradaAuto {
@@ -130,5 +130,78 @@ describe("generarPlanAuto — riego largo", () => {
   it("sin `proximo`, riegoLargoDia queda null", () => {
     const res = generarPlanAuto(entrada({ riegoLargo: { b1: { proximo: null, horas: null } } }));
     expect(res.riegoLargoDia.b1).toBeNull();
+  });
+});
+
+describe("generarPlanAuto — riegos por semana", () => {
+  const SECTORES = ["600", "625", "650", "675", "700", "725", "750"];
+  const bloques = SECTORES.flatMap((sector) =>
+    (["ORIENTE", "PONIENTE"] as const).flatMap((zona) => [1, 2, 3].map((n) => bloque({ id: `${sector}${n}${zona[0]}`, zona, sector }))),
+  );
+  const generar = (riegosSemana: { oriente: number; poniente: number; maxSecos: number }, x: Partial<EntradaAuto> = {}) =>
+    generarPlanAuto(entrada({ modo: "semanal", riegosSemana, bloques, ...x }));
+  const dias = (fila: (number | null)[]) => fila.flatMap((h, d) => (h ? [d] : []));
+  /** Racha más larga sin riego si la semana se repite. */
+  const racha = (fila: (number | null)[]) => {
+    let max = 0, n = 0;
+    for (const h of [...fila, ...fila]) max = Math.max(max, (n = h ? 0 : n + 1));
+    return max;
+  };
+
+  it("cada zona lleva sus riegos y nunca más de un día seco seguido, tampoco de una semana a otra", () => {
+    for (const oriente of [4, 5, 6, 7]) {
+      const res = generar({ oriente, poniente: 7, maxSecos: 1 });
+      for (const b of bloques) {
+        expect(dias(res.horas[b.id])).toHaveLength(b.zona === "ORIENTE" ? oriente : 7);
+        expect(racha(res.horas[b.id])).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("un sector descansa junto y los descansos se reparten: con 6 riegos, un sector por día", () => {
+    const res = generar({ oriente: 6, poniente: 7, maxSecos: 1 });
+    const descanso = (s: string) => [1, 2, 3].map((n) => res.horas[`${s}${n}O`].findIndex((h) => h == null));
+    for (const s of SECTORES) expect(new Set(descanso(s)).size).toBe(1);
+    expect(SECTORES.map((s) => descanso(s)[0]).sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it("con dos días secos permitidos alcanzan 3 riegos", () => {
+    const res = generar({ oriente: 3, poniente: 3, maxSecos: 2 });
+    for (const b of bloques) {
+      expect(dias(res.horas[b.id])).toHaveLength(3);
+      expect(racha(res.horas[b.id])).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("si el bloque no regó el domingo, no descansa el lunes", () => {
+    const ultimoRiego = Object.fromEntries(bloques.map((b) => [b.id, "2026-09-05"])); // sábado
+    const res = generar({ oriente: 6, poniente: 6, maxSecos: 1 }, { ultimoRiego });
+    for (const b of bloques) {
+      expect(res.horas[b.id][LUN]).toBe(2);
+      expect(dias(res.horas[b.id])).toHaveLength(6);
+    }
+  });
+
+  it("conserva lo regado y lo cuenta; el riego largo entra en uno de los riegos", () => {
+    const res = generar(
+      { oriente: 5, poniente: 5, maxSecos: 1 },
+      {
+        horasActuales: { "6001O": [3, null, null, null, null, null, null] },
+        riegoLargo: { "6001O": { proximo: DIAS[MIE], horas: 5 } },
+      },
+    );
+    expect(res.horas["6001O"][LUN]).toBe(3);
+    expect(res.origen["6001O"][LUN]).toBeNull();
+    expect(res.horas["6001O"][MIE]).toBe(5);
+    expect(dias(res.horas["6001O"])).toHaveLength(5);
+    expect(racha(res.horas["6001O"].slice(0, 7))).toBeLessThanOrEqual(1);
+  });
+
+  it("solo toca el rango y los bloques pedidos", () => {
+    const res = generar({ oriente: 6, poniente: 6, maxSecos: 1 }, { desde: DIAS[JUE], bloquesFiltro: ["6001O"] });
+    expect(res.horas["6001O"].slice(0, 3)).toEqual([null, null, null]);
+    expect(dias(res.horas["6001O"]).length).toBeGreaterThanOrEqual(3);
+    expect(res.horas["6251O"]).toEqual([null, null, null, null, null, null, null]);
+    expect([VIE, SAB, DOM, MAR].length).toBe(4);
   });
 });

@@ -304,6 +304,8 @@ model ProgramaDiario {
   fecha         DateTime @db.Date
   /// Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado).
   nota          String?  @db.Text
+  /// "HH:MM" en que parte el día. NULL = formato anterior (desde las 17:00 del día antes).
+  inicio        String?  @db.VarChar(5)
   actualizadoEn DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(6)
 
   campo  Campo                 @relation(fields: [campoId], references: [id], onDelete: Cascade)
@@ -447,8 +449,10 @@ model PlanSemana {
   id                        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   campoId                   String   @map("campo_id") @db.Uuid
   lunes                     DateTime @db.Date
-  modo                      String   @default("historico") // "historico" | "frecuencia"
+  modo                      String   @default("historico") // "historico" | "frecuencia" | "semanal"
   frecuenciaDias            Int      @default(2) @map("frecuencia_dias") @db.SmallInt
+  /// Modo "semanal": { oriente, poniente, maxSecos }.
+  riegosSemana              Json?    @map("riegos_semana")
   // 7 valores lun→dom (con nulls). Van como JSON — son arreglos que se leen y
   // escriben siempre junto con la cabecera, no se consultan sueltos.
   et0                       Json // teórico (histórico)

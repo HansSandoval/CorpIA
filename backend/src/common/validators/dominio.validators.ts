@@ -140,6 +140,15 @@ export const IsRecordOfStringArrays = validador(
   "debe ser un objeto cuyos valores sean arrays de códigos de bloque",
 );
 
+/** `Record<string, number>` — ej. `horasPorBloque`. Horas: 0-24. */
+export const IsRecordOfHoras = validador(
+  "isRecordOfHoras",
+  (v) =>
+    esObjetoPlano(v) &&
+    valoresDe(v).every((h) => typeof h === "number" && Number.isFinite(h) && h >= 0 && h <= HORAS_MAX),
+  `debe ser un objeto cuyos valores sean horas (0-${HORAS_MAX})`,
+);
+
 /** `Record<string, {color: ColorCelda|null, nota: string}>` — `anotaciones`. */
 export const IsRecordOfAnotaciones = validador(
   "isRecordOfAnotaciones",

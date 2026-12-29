@@ -14,7 +14,7 @@ import { FONT_DISPLAY, FONT_MONO, FONT_SANS, T, toneReposicion, VELO } from "@/d
 import { CodigoBloque, GhostButton } from "@/design/primitives";
 import { Shell } from "@/layout/Shell";
 import { api } from "@/api";
-import type { AyudaContextual, Bloque, ModoAuto, OrigenCelda } from "@/api";
+import type { AyudaContextual, Bloque, ModoAuto, OrigenCelda, RiegosSemana } from "@/api";
 import { useAsync } from "@/lib/useAsync";
 import { useCampo } from "@/context/CampoProvider";
 import { useEsMovil } from "@/lib/usePantalla";
@@ -43,6 +43,7 @@ import {
   type TonoCelda,
 } from "./estiloGrilla";
 import { nulos, SECTORES, type Grupo, type ResultadoSemana } from "./planUtils";
+import type { PlanDeFecha } from "./hooks/useProgramaDiario";
 import type { UsePlanesSemanaResult } from "./hooks/usePlanesSemana";
 import type { UseAutoPlanResult } from "./hooks/useAutoPlan";
 import type { UseEtoHistoricoResult } from "./hooks/useEtoHistorico";
@@ -121,7 +122,7 @@ export function GrillaSemanas({
   const m = esMovil ? MEDIDAS_MOVIL : MEDIDAS;
   const hoy = isoHoy();
   const {
-    autoAbierto, setAutoAbierto, modoAuto, setModoAuto, frecuenciaDias, setFrecuenciaDias,
+    autoAbierto, setAutoAbierto, modoAuto, setModoAuto, frecuenciaDias, setFrecuenciaDias, riegosSemana, setRiegosSemana,
     rango, setRango, bloquesSel, setBloquesSel, generar, generando, error: errorAuto, conflicto, setConflicto,
     aplicarAuto, vaciarRango,
   } = auto;
@@ -211,6 +212,9 @@ export function GrillaSemanas({
   // filtro de la grilla
   const [filtro, setFiltro] = useState<string>(""); // "" | "600".. | "largo" | "bajo" | "sobre"
   const [programaDiarioFecha, setProgramaDiarioFecha] = useState<string | null>(null);
+  // Primero se guarda lo pendiente de la planilla: el servidor calcula con ella a qué hora queda libre el riego.
+  const abrirProgramaDiario = (fecha: string) =>
+    void Promise.allSettled(semanas.map((s) => plan.guardarAhora(s.lunes))).then(() => setProgramaDiarioFecha(fecha));
   // Bloques ya con horas>0 en la grilla semanal para una fecha cualquiera
   // (no solo la abierta), agrupados por sector — para arrancar "Programación
   // diaria" ya relleno cuando el día no tiene un programa propio guardado, y
@@ -218,16 +222,18 @@ export function GrillaSemanas({
   // tampoco tenga nada guardado todavía (ver `ProgramaDiarioPopover` /
   // `useProgramaDiario`). Si la fecha cae en una semana no cargada, no hay
   // nada que devolver — se sigue igual, solo que ese día arranca vacío.
-  const bloquesPorSectorFecha = useCallback(
-    (fecha: string): Record<string, string[]> => {
+  const planDeFecha = useCallback(
+    (fecha: string): PlanDeFecha => {
       const s = semanas.find((s) => s.dias.includes(fecha));
       const p = s ? planes[s.lunes] : undefined;
-      if (!s || !p) return {};
+      const out: PlanDeFecha = { bloquesPorSector: {}, horasPorBloque: {} };
+      if (!s || !p) return out;
       const idx = s.dias.indexOf(fecha);
-      const out: Record<string, string[]> = {};
       for (const b of bloques) {
         const h = p.horas[b.id]?.[idx];
-        if (h != null && h > 0) (out[b.sector] ??= []).push(b.codigo);
+        if (h == null || h <= 0) continue;
+        (out.bloquesPorSector[b.sector] ??= []).push(b.codigo);
+        out.horasPorBloque[b.codigo] = h;
       }
       return out;
     },
@@ -486,6 +492,8 @@ export function GrillaSemanas({
                 setModo={setModoAuto}
                 frecuenciaDias={frecuenciaDias}
                 setFrecuenciaDias={setFrecuenciaDias}
+                riegosSemana={riegosSemana}
+                setRiegosSemana={setRiegosSemana}
                 rango={rango}
                 setRango={setRango}
                 sectores={sectores}
@@ -622,7 +630,7 @@ export function GrillaSemanas({
                           return (
                             <th
                               key={d}
-                              onClick={() => setProgramaDiarioFecha(d)}
+                              onClick={() => abrirProgramaDiario(d)}
                               title="Programación diaria de este día"
                               style={{
                                 ...thBase,
@@ -1060,7 +1068,7 @@ export function GrillaSemanas({
           fecha={programaDiarioFecha}
           bloques={bloques}
           sectores={sectores}
-          bloquesPorSectorFecha={bloquesPorSectorFecha}
+          planDeFecha={planDeFecha}
           onMoverEntreDias={moverBloqueEntreDiasSemanal}
           onCerrar={() => setProgramaDiarioFecha(null)}
         />
@@ -1337,6 +1345,8 @@ function AutoPopover({
   setModo,
   frecuenciaDias,
   setFrecuenciaDias,
+  riegosSemana,
+  setRiegosSemana,
   rango,
   setRango,
   sectores,
@@ -1354,6 +1364,8 @@ function AutoPopover({
   setModo: (m: ModoAuto) => void;
   frecuenciaDias: number;
   setFrecuenciaDias: (n: number) => void;
+  riegosSemana: RiegosSemana;
+  setRiegosSemana: (r: RiegosSemana) => void;
   rango: { desde: string; hasta: string };
   setRango: (r: { desde: string; hasta: string }) => void;
   sectores: Grupo[];
@@ -1368,6 +1380,9 @@ function AutoPopover({
   const total = sectores.reduce((a, g) => a + g.bloques.length, 0);
   const nSel = bloquesSel.size === 0 ? total : bloquesSel.size;
   const esFrec = modo === "frecuencia";
+  const conRango = modo !== "historico";
+  // Con menos riegos que estos no hay cómo evitar más días secos seguidos.
+  const minRiegos = riegosMinimos(riegosSemana.maxSecos);
   const todosIds = () => sectores.flatMap((g) => g.bloques.map((b) => b.id));
   const [confirmarVaciar, setConfirmarVaciar] = useState(false);
 
@@ -1394,7 +1409,7 @@ function AutoPopover({
           // en teléfono no cuelga del botón (se saldría de la pantalla): hoja centrada
           ...(movil
             ? { position: "fixed", top: 64, left: 12, right: 12, maxHeight: "calc(100dvh - 80px)", overflowY: "auto" }
-            : { position: "absolute", top: "calc(100% + 6px)", right: 0, width: esFrec ? 340 : 264 }),
+            : { position: "absolute", top: "calc(100% + 6px)", right: 0, width: 340 }),
           zIndex: 41,
           background: T.surface,
           border: `1px solid ${T.line}`,
@@ -1405,39 +1420,60 @@ function AutoPopover({
       >
         <div style={rotulo}>MODO</div>
         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-          <OpcionModo activo={!esFrec} onClick={() => setModo("historico")}>
+          <OpcionModo activo={modo === "historico"} onClick={() => setModo("historico")}>
             histórico ETo
           </OpcionModo>
           <OpcionModo activo={esFrec} onClick={() => setModo("frecuencia")}>
             frecuencia fija
           </OpcionModo>
+          <OpcionModo activo={modo === "semanal"} onClick={() => setModo("semanal")}>
+            días por semana
+          </OpcionModo>
         </div>
 
-        {esFrec ? (
+        {modo === "semanal" && (
+          <>
+            {(["poniente", "oriente"] as const).map((zona) => (
+              <div key={zona} style={{ borderBottom: `1px solid ${T.lineSoft}`, marginBottom: 10 }}>
+                <div style={{ ...rotulo, color: T.ink, fontWeight: 600 }}>{zona.toUpperCase()}</div>
+                <div style={rotulo}>DÍAS CON RIEGO</div>
+                <Numeros
+                  etiqueta={`días con riego, ${zona}`}
+                  valores={[1, 2, 3, 4, 5, 6, 7]}
+                  valor={riegosSemana[zona]}
+                  permitido={(n) => n >= minRiegos}
+                  onElegir={(n) => setRiegosSemana({ ...riegosSemana, [zona]: n })}
+                />
+                <div style={rotulo}>DÍAS SIN RIEGO</div>
+                <Numeros
+                  etiqueta={`días sin riego, ${zona}`}
+                  valores={[0, 1, 2, 3, 4, 5, 6]}
+                  valor={7 - riegosSemana[zona]}
+                  permitido={(n) => 7 - n >= minRiegos}
+                  onElegir={(n) => setRiegosSemana({ ...riegosSemana, [zona]: 7 - n })}
+                />
+              </div>
+            ))}
+            <div style={rotulo}>DÍAS SEGUIDOS SIN RIEGO, COMO MÁXIMO</div>
+            <Numeros
+              etiqueta="máximo de días seguidos sin riego"
+              valores={[1, 2, 3, 4]}
+              valor={riegosSemana.maxSecos}
+              onElegir={(maxSecos) => {
+                const min = riegosMinimos(maxSecos);
+                setRiegosSemana({ maxSecos, oriente: Math.max(min, riegosSemana.oriente), poniente: Math.max(min, riegosSemana.poniente) });
+              }}
+            />
+          </>
+        )}
+        {esFrec && (
           <>
             <div style={rotulo}>CADA</div>
-            <div style={{ display: "flex", gap: 5, marginBottom: 10 }}>
-              {[1, 2, 3, 4].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setFrecuenciaDias(n)}
-                  style={{
-                    flex: 1,
-                    fontFamily: FONT_MONO,
-                    fontSize: 12,
-                    color: frecuenciaDias === n ? "#fff" : T.inkSoft,
-                    background: frecuenciaDias === n ? T.crop : T.bg,
-                    border: `1px solid ${frecuenciaDias === n ? T.crop : T.line}`,
-                    borderRadius: 3,
-                    padding: "6px 0",
-                    cursor: "pointer",
-                  }}
-                >
-                  {n}d
-                </button>
-              ))}
-            </div>
-
+            <Numeros etiqueta="días entre riegos" valores={[1, 2, 3, 4]} valor={frecuenciaDias} sufijo="d" onElegir={setFrecuenciaDias} />
+          </>
+        )}
+        {conRango ? (
+          <>
             <div style={rotulo}>DESDE — HASTA</div>
             <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
               <input
@@ -1599,6 +1635,54 @@ function AutoPopover({
         </button>
       </div>
     </>
+  );
+}
+
+/** Los riegos por semana con que alcanza para no pasar de `maxSecos` días seguidos sin riego. */
+const riegosMinimos = (maxSecos: number) => Math.ceil(7 / (maxSecos + 1));
+
+/** Fila de números para elegir uno. */
+function Numeros({
+  etiqueta,
+  valores,
+  valor,
+  permitido = () => true,
+  sufijo = "",
+  onElegir,
+}: {
+  etiqueta: string;
+  valores: number[];
+  valor: number;
+  permitido?: (n: number) => boolean;
+  sufijo?: string;
+  onElegir: (n: number) => void;
+}) {
+  return (
+    <div role="group" aria-label={etiqueta} style={{ display: "flex", gap: 5, marginBottom: 10 }}>
+      {valores.map((n) => (
+        <button
+          key={n}
+          onClick={() => onElegir(n)}
+          disabled={!permitido(n)}
+          aria-pressed={valor === n}
+          style={{
+            flex: 1,
+            fontFamily: FONT_MONO,
+            fontSize: 12,
+            color: valor === n ? "#fff" : T.inkSoft,
+            background: valor === n ? T.crop : T.bg,
+            border: `1px solid ${valor === n ? T.crop : T.line}`,
+            borderRadius: 3,
+            padding: "6px 0",
+            cursor: permitido(n) ? "pointer" : "default",
+            opacity: permitido(n) ? 1 : 0.35,
+          }}
+        >
+          {n}
+          {sufijo}
+        </button>
+      ))}
+    </div>
   );
 }
 

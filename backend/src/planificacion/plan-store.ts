@@ -10,6 +10,7 @@
  * Ver PLANIFICACION_DISEÑO.md §4 y §6.
  */
 import { Injectable, Logger } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
@@ -22,6 +23,7 @@ import type {
   ConfigAuto,
   ModoAuto,
   OrigenCelda,
+  RiegosSemana,
 } from "../contracts";
 
 export interface PlanGuardado {
@@ -54,6 +56,14 @@ export interface AyudaOverrides {
 const RAIZ = process.env.DATA_DIR ?? join(__dirname, "..", "..", ".data");
 const claveArchivo = (s: string) => s.replace(/[^\w.-]/g, "_");
 const nulos = <T>(): T[] => new Array(7).fill(null) as T[];
+const aJson = (r: RiegosSemana | null | undefined) =>
+  r ? { oriente: r.oriente, poniente: r.poniente, maxSecos: r.maxSecos } : Prisma.DbNull;
+/** JSON de la columna -> riegos por semana; null si no tiene la forma esperada (la API no la deja guardar así). */
+const aRiegosSemana = (v: unknown): RiegosSemana | null => {
+  const r = v as RiegosSemana | null;
+  const entre = (n: unknown, max: number) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= max;
+  return entre(r?.oriente, 7) && entre(r?.poniente, 7) && entre(r?.maxSecos, 6) ? r : null;
+};
 const a7 = <T>(v: unknown): (T | null)[] => {
   const arr = Array.isArray(v) ? (v as (T | null)[]) : [];
   return Array.from({ length: 7 }, (_, i) => arr[i] ?? null);
@@ -131,6 +141,7 @@ export class PlanStore {
         id: true,
         modo: true,
         frecuenciaDias: true,
+        riegosSemana: true,
         et0: true,
         et0Real: true,
         lluvia: true,
@@ -163,7 +174,11 @@ export class PlanStore {
       horas,
       origen,
       riegoLargoDia,
-      config: { modo: header.modo as ModoAuto, frecuenciaDias: header.frecuenciaDias },
+      config: {
+        modo: header.modo as ModoAuto,
+        frecuenciaDias: header.frecuenciaDias,
+        riegosSemana: aRiegosSemana(header.riegosSemana),
+      },
       anotaciones,
       horasDisponiblesPorSector: horasDisponibles(header.horasDisponiblesPorSector),
       actualizadoEn: header.actualizadoEn.toISOString(),
@@ -210,6 +225,7 @@ export class PlanStore {
             lunes: new Date(lunes),
             modo: plan.config.modo,
             frecuenciaDias: plan.config.frecuenciaDias,
+            riegosSemana: aJson(plan.config.riegosSemana),
             et0: plan.et0,
             et0Real: plan.et0Real,
             lluvia: plan.lluvia,
@@ -218,6 +234,8 @@ export class PlanStore {
           update: {
             modo: plan.config.modo,
             frecuenciaDias: plan.config.frecuenciaDias,
+            // Sin el dato en el pedido (pestañas abiertas de antes) queda lo que había.
+            riegosSemana: plan.config.riegosSemana === undefined ? undefined : aJson(plan.config.riegosSemana),
             et0: plan.et0,
             et0Real: plan.et0Real,
             lluvia: plan.lluvia,
@@ -251,7 +269,7 @@ export class PlanStore {
           const code = clave.slice(0, i);
           const dia = Number(clave.slice(i + 1));
           const bloqueId = uuidByCode.get(code);
-          if (!bloqueId || Number.isNaN(dia)) continue;
+          if (!bloqueId || !Number.isInteger(dia) || dia < 0 || dia > 6) continue;
 
           const h = plan.horas[code]?.[dia] ?? null;
           const o = plan.origen[code]?.[dia] ?? null;

@@ -18,7 +18,7 @@ export async function exportarProgramaDiarioXlsx(
   campo: string,
   nota: string,
 ) {
-  const { sectoresUsados, filas } = prepararExport(turnos, bloques);
+  const { sectoresUsados, filas } = prepararExport(fecha, turnos, bloques);
   const nCols = 1 + sectoresUsados.length + 1; // HRS + sectores + LTS/SG
 
   const wb = new ExcelJS.Workbook();
@@ -63,6 +63,14 @@ export async function exportarProgramaDiarioXlsx(
   fila++;
 
   filas.forEach((f, idx) => {
+    if (f.cambioDia) {
+      ws.mergeCells(fila, 1, fila, nCols);
+      const c = ws.getRow(fila).getCell(1);
+      c.value = fechaCompleta(f.cambioDia);
+      c.font = { bold: true };
+      c.alignment = { horizontal: "center" };
+      fila++;
+    }
     const r = ws.getRow(fila);
     r.getCell(1).value = f.horaInicio;
     f.porSector.forEach((codigo, i) => {

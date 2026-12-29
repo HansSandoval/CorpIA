@@ -107,10 +107,14 @@ describe("Turnos — permisos, validación y riego (sin Postgres real)", () => {
   });
 
   it("riego: arma el día calendario desde la programación diaria y valida el rango", async () => {
+    const [bloque] = (await como("admin").get(BASE.replace("/turnos", "/bloques")).expect(200)).body;
+    const turnos = [{ orden: 1, bloques: [bloque.codigo] }, { orden: 13, bloques: [bloque.codigo] }];
+    await como("admin").put(BASE.replace("/turnos", "/programa-diario")).send({ fecha: "2026-12-02", inicio: "08:00", turnos }).expect(200);
+    await como("admin").put(BASE.replace("/turnos", "/programa-diario")).send({ fecha: "2026-12-03", inicio: "08:00", turnos: [{ orden: 16, bloques: [bloque.codigo] }] }).expect(200);
     const res = await como("auditor").get(`${BASE}/riego`).query({ desde: "2026-12-01", hasta: "2026-12-31" }).expect(200);
     expect(res.body).toEqual([
-      { fecha: "2026-12-01", tramos: [[1260, 1320]], origen: "programa" },
-      { fecha: "2026-12-02", tramos: [[480, 540]], origen: "programa" },
+      { fecha: "2026-12-02", tramos: [[540, 600], [1260, 1320]], origen: "programa" },
+      { fecha: "2026-12-04", tramos: [[0, 60]], origen: "programa" }, // las 00:00 del programa del 3
     ]);
     await como("auditor").get(`${BASE}/riego`).query({ desde: "2026-12-31", hasta: "2026-12-01" }).expect(400);
     await como("auditor").get(`${BASE}/riego`).query({ desde: "2020-01-01", hasta: "2026-12-01" }).expect(400);

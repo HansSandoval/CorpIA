@@ -13,9 +13,19 @@ import { construirSeccionRiego } from "@/lib/seccionRiego";
 import { construirSeccionClima } from "@/lib/seccionClima";
 import { generarPlanAuto, type RiegoLargoAuto } from "@/lib/planAuto";
 import { ApiError } from "./client";
-import { armarTurnos, generarProgramaDiario, horasDelDia } from "@/lib/programaDiario";
+import {
+  armarTurnos,
+  corteDeCadena,
+  encadenarDias,
+  generarProgramaDiario,
+  horasDelDia,
+  horasDesde,
+  turnosAGuardar,
+  type DiaEncadenado,
+  type DiaPorEncadenar,
+} from "@/lib/programaDiario";
 import { PRODUCTOS_FERT } from "@/lib/fertilizacion";
-import { NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, TURNOS_BASE, zonaDe } from "./types";
+import { INICIO_DIA, NOTA_PROGRAMA_DIARIO_DEFECTO, SECTORES, zonaDe } from "./types";
 import {
   guardarAyuda,
   guardarEto,
@@ -734,11 +744,11 @@ export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlan
 
   // Ancla: último riego real + último planificado la semana anterior.
   const ultimoRiego = ultimoRiegoPrevio(lunes);
-  const prev = leerPlan(campoId, sumarDias(lunes, -7));
-  if (prev) {
+  const horasPrevias = req.horasPrevias ?? leerPlan(campoId, sumarDias(lunes, -7))?.horas;
+  if (horasPrevias) {
     const prevDias = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, -7 + i));
     for (const b of bloques) {
-      const h = prev.horas[b.id];
+      const h = horasPrevias[b.id];
       if (!h) continue;
       for (let d = 6; d >= 0; d--) {
         if (h[d] != null) {
@@ -754,10 +764,11 @@ export function mockAutoPlan(campoId = CAMPO_ID, req: AutoPlanRequest): AutoPlan
     dias,
     modo: req.modo,
     frecuenciaDias: req.frecuenciaDias ?? 2,
+    riegosSemana: req.riegosSemana,
     // Sin plantilla (sector Clonal) el automático no los toca.
     bloques: bloques.flatMap((b) => {
       const zona = zonaDe(b);
-      return zona ? [{ id: b.id, zona, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
+      return zona ? [{ id: b.id, zona, sector: b.sector, caudalLs: b.caudalLs, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
     }),
     pctReposicion: pctReposicionPorZona(),
     etoDia: (iso) => etoDiaRef(eto, iso),
@@ -812,15 +823,47 @@ export function mockCaudalimetro(_campoId = CAMPO_ID, anio = 2026): Caudalimetro
 }
 
 // ------------------------------------------------------------ programa diario
-// 24 turnos, uno por hora exacta; la hora de cada turno es editable y se guarda
-// con el día (igual que en el backend, ver `programa-diario.logic.ts`).
+// 24 turnos de una hora; la hora de cada turno es editable y se guarda con el
+// día (igual que en el backend, ver `programa-diario.logic.ts`).
+const DIAS_ATRAS = 364;
+
+/** Igual que `ProgramaDiarioService.encadenado`. */
+export function mockEncadenado(campoId: string, desde: string, hasta: string): DiaEncadenado[] {
+  const bloques = mockBloques(campoId);
+  const semanas = new Map<string, PlanSemana>();
+  const leerDia = (f: string): DiaPorEncadenar => {
+    const { lunes, dias: deLaSemana } = semanaDe(f);
+    if (!semanas.has(lunes)) semanas.set(lunes, mockPlanSemana(campoId, lunes));
+    const i = deLaSemana.indexOf(f);
+    const bloquesPorSector: Record<string, string[]> = {};
+    const horasPorBloque: Record<string, number> = {};
+    for (const b of bloques) {
+      const h = semanas.get(lunes)!.horas[b.id]?.[i] ?? 0;
+      if (h <= 0) continue;
+      (bloquesPorSector[b.sector] ??= []).push(b.codigo);
+      horasPorBloque[b.codigo] = h;
+    }
+    const g = leerProgramaDiario(campoId, f);
+    const guardado = g && { inicio: g.inicio ?? null, horasConRiego: g.turnos.filter((t) => t.bloques.length > 0).map((t) => t.horaInicio) };
+    return { fecha: f, guardado: guardado ?? undefined, bloquesPorSector, horasPorBloque };
+  };
+  const dias: DiaPorEncadenar[] = [];
+  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) dias.push(leerDia(f));
+  for (let n = 1; n <= DIAS_ATRAS && corteDeCadena(dias, desde) < 0; n++) dias.unshift(leerDia(sumarDias(desde, -n)));
+  return encadenarDias(dias, new Map(bloques.map((b) => [b.codigo, b.caudalLs]))).filter((d) => d.fecha >= desde);
+}
+
 export function mockProgramaDiario(campoId = CAMPO_ID, fecha: string): ProgramaDiario {
   const guardado = leerProgramaDiario(campoId, fecha);
   const guardados = guardado?.turnos ?? [];
   const bloquesPorOrden = new Map(guardados.map((t) => [t.orden, t.bloques]));
+  const [{ partida }] = mockEncadenado(campoId, fecha, fecha);
+  const inicio = guardado ? (guardado.inicio ?? null) : partida;
   return {
     fecha,
-    turnos: horasDelDia(guardados).map((horaInicio, orden) => ({
+    inicio,
+    partida,
+    turnos: horasDelDia(guardados, inicio).map((horaInicio, orden) => ({
       orden,
       horaInicio,
       bloques: bloquesPorOrden.get(orden) ?? [],
@@ -839,9 +882,10 @@ export function mockGuardarProgramaDias(campoId = CAMPO_ID, dias: ProgramaDiario
 export function mockGuardarProgramaDiario(campoId = CAMPO_ID, input: ProgramaDiarioInput): ProgramaDiario {
   const previo = leerProgramaDiario(campoId, input.fecha);
   exigirVersionMock(previo?.actualizadoEn, input.siVersion);
-  const armados = armarTurnos(horasDelDia(previo?.turnos ?? []), input.turnos);
-  const turnos = armados.filter((t) => t.bloques.length > 0 || t.horaInicio !== TURNOS_BASE[t.orden]);
-  guardarProgramaDiario(campoId, input.fecha, turnos, input.nota ?? previo?.nota ?? null);
+  const inicio = input.inicio !== undefined ? input.inicio : previo ? (previo.inicio ?? null) : INICIO_DIA;
+  const mismas = previo && (previo.inicio ?? null) === inicio ? previo.turnos : [];
+  const armados = armarTurnos(horasDelDia(mismas, inicio), input.turnos, inicio);
+  guardarProgramaDiario(campoId, input.fecha, inicio, turnosAGuardar(armados, inicio), input.nota ?? previo?.nota ?? null);
   return mockProgramaDiario(campoId, input.fecha);
 }
 
@@ -850,7 +894,7 @@ export function mockProgramaDiarioAuto(
   req: ProgramaDiarioAutoRequest,
 ): ProgramaDiarioAutoResultado {
   const caudalPorBloque = new Map(mockBloques(campoId).map((b) => [b.codigo, b.caudalLs]));
-  return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque, req.horas ?? TURNOS_BASE);
+  return generarProgramaDiario(req.bloquesPorSector, caudalPorBloque, req.horas ?? horasDesde(INICIO_DIA), req.horasPorBloque);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

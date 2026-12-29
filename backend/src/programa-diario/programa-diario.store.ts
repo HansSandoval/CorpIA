@@ -12,6 +12,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { escribirJsonAtomico, leerJson } from "../lib/archivo-atomico";
 import { nuevoEstadoPostgres, postgresDisponible } from "../lib/persistencia";
 import { exigirVersion } from "../lib/version";
+import { sumarDias } from "../lib/fecha";
 
 export interface TurnoGuardado {
   orden: number;
@@ -20,6 +21,8 @@ export interface TurnoGuardado {
 }
 
 export interface ProgramaGuardado {
+  /** Hora en que parte el día; null = formato anterior (ver `programa-diario.logic.ts`). */
+  inicio: string | null;
   turnos: TurnoGuardado[];
   nota: string | null;
   actualizadoEn?: string;
@@ -27,6 +30,7 @@ export interface ProgramaGuardado {
 
 export interface DiaAGuardar {
   fecha: string;
+  inicio: string | null;
   turnos: TurnoGuardado[];
   /** null = sin texto; undefined = dejar el que ya tenía ese día. */
   nota: string | null | undefined;
@@ -77,7 +81,32 @@ export class ProgramaDiarioStore {
     }
     const raw = this.leerArchivo<TurnoGuardado[] | ProgramaGuardado | null>(this.archivo(campoId, fecha), null);
     if (raw == null) return null;
-    return Array.isArray(raw) ? { turnos: raw, nota: null } : raw; // Array.isArray: formato antiguo, sin nota
+    // Array.isArray: formato antiguo, sin nota; los archivos de antes tampoco traen `inicio`.
+    return Array.isArray(raw) ? { turnos: raw, nota: null, inicio: null } : { ...raw, inicio: raw.inicio ?? null };
+  }
+
+  /** Horas con riego de cada día guardado entre dos fechas (los días sin nada guardado no vienen). */
+  async leerRango(campoId: string, desde: string, hasta: string): Promise<Map<string, { inicio: string | null; horasConRiego: string[] }>> {
+    const out = new Map<string, { inicio: string | null; horasConRiego: string[] }>();
+    const uuid = (await this.conPrisma()) ? await this.campoUuid(campoId) : null;
+    if (uuid) {
+      const filas = await this.prisma.programaDiario.findMany({
+        where: { campoId: uuid, fecha: { gte: new Date(desde), lte: new Date(hasta) } },
+        select: { fecha: true, inicio: true, turnos: { select: { horaInicio: true, _count: { select: { bloques: true } } } } },
+      });
+      for (const p of filas) {
+        out.set(p.fecha.toISOString().slice(0, 10), {
+          inicio: p.inicio ?? null,
+          horasConRiego: p.turnos.filter((t) => t._count.bloques > 0).map((t) => t.horaInicio),
+        });
+      }
+      return out;
+    }
+    for (let f = desde; f <= hasta; f = sumarDias(f, 1)) {
+      const p = await this.leer(campoId, f);
+      if (p) out.set(f, { inicio: p.inicio, horasConRiego: p.turnos.filter((t) => t.bloques.length > 0).map((t) => t.horaInicio) });
+    }
+    return out;
   }
 
   /**
@@ -93,7 +122,7 @@ export class ProgramaDiarioStore {
     // nota en `PlanStore.guardarPlan`.
     for (const d of dias) {
       const nota = d.nota === undefined ? ((await this.leer(campoId, d.fecha))?.nota ?? null) : d.nota;
-      this.escribirArchivo(this.archivo(campoId, d.fecha), { turnos: d.turnos, nota });
+      this.escribirArchivo(this.archivo(campoId, d.fecha), { inicio: d.inicio, turnos: d.turnos, nota });
     }
     return new Map();
   }
@@ -105,6 +134,7 @@ export class ProgramaDiarioStore {
       select: {
         actualizadoEn: true,
         nota: true,
+        inicio: true,
         turnos: {
           orderBy: { orden: "asc" },
           select: {
@@ -117,6 +147,7 @@ export class ProgramaDiarioStore {
     });
     if (!prog) return null;
     return {
+      inicio: prog.inicio,
       turnos: prog.turnos.map((t) => ({
         orden: t.orden,
         horaInicio: t.horaInicio,
@@ -145,8 +176,8 @@ export class ProgramaDiarioStore {
 
           const prog = await tx.programaDiario.upsert({
             where: { campoId_fecha },
-            create: { ...campoId_fecha, nota: d.nota ?? null },
-            update: { nota: d.nota, actualizadoEn: new Date() },
+            create: { ...campoId_fecha, inicio: d.inicio, nota: d.nota ?? null },
+            update: { inicio: d.inicio, nota: d.nota, actualizadoEn: new Date() },
           });
           versiones.set(d.fecha, prog.actualizadoEn.toISOString());
 

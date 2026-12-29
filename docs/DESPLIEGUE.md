@@ -201,7 +201,9 @@ docker compose ps && curl -fsS https://tu-dominio/api/salud
 ```
 
 **Volver atrás:** `git checkout <versión anterior>` y `docker compose up -d --build`. Si la versión nueva trajo una migración,
-restaura el respaldo previo (las migraciones de CorpIA solo agregan; no borran datos).
+restaura el respaldo previo (las migraciones de CorpIA solo agregan; no borran datos). Desde `20261228000000_programa_diario_inicio`
+restaurarlo es **obligatorio**, y se pierde lo guardado después: la versión anterior muestra a otra hora los días de programación
+diaria guardados con la nueva y casi ninguno se puede volver a guardar. Es preferible corregir hacia adelante.
 
 ## 9. Monitoreo
 

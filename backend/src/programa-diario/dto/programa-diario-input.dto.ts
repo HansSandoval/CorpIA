@@ -32,8 +32,15 @@ export class ProgramaDiarioInputDto {
   @IsIsoDate()
   fecha!: string;
 
+  /** Hora en que parten los turnos; null = formato anterior (17:00 del día antes). */
+  @IsOptional()
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "inicio debe ser HH:MM" })
+  inicio?: string | null;
+
   @IsArray()
   @ArrayMaxSize(TURNOS_BASE.length)
+  @ArrayUnique((t: ProgramaDiarioTurnoInputDto) => t?.orden, { message: "Hay un turno repetido." })
   @ValidateNested({ each: true })
   @Type(() => ProgramaDiarioTurnoInputDto)
   turnos!: ProgramaDiarioTurnoInputDto[];

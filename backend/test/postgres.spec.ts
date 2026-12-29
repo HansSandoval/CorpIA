@@ -142,6 +142,84 @@ jest.setTimeout(60_000);
     });
   });
 
+  describe("hora en que parte el día", () => {
+    const LUNES = ["2032-01-05", "2032-01-12", "2032-01-19", "2032-01-26", "2032-02-02", "2032-02-09"];
+    const RANGO = { gte: new Date("2032-01-01"), lte: new Date("2032-03-01") };
+    const semana = (lunes: string, h: number, config: object = {}) => ({
+      lunes,
+      et0: Array(7).fill(5),
+      et0Real: Array(7).fill(null),
+      lluvia: Array(7).fill(0),
+      horas: { "6001P": Array(7).fill(h) },
+      origen: {},
+      riegoLargoDia: {},
+      config: { modo: "semanal", frecuenciaDias: 2, ...config },
+      anotaciones: {},
+      horasDisponiblesPorSector: {},
+    });
+    const de = async (f: string) => (await get(`/programa-diario?fecha=${f}`).expect(200)).body;
+    const limpiar = async () => {
+      await db.programaDiario.deleteMany({ where: { campoId, fecha: RANGO } });
+      await db.planSemana.deleteMany({ where: { campoId, lunes: RANGO } });
+    };
+    beforeEach(limpiar);
+    afterAll(limpiar);
+
+    it("con semanas seguidas pasando de medianoche, cada día parte cuando termina el anterior y Turnos ve lo mismo", async () => {
+      for (const l of LUNES) await put("/planificacion/semana", semana(l, 17)).expect(200);
+      // 17 h desde las 08:00 terminan a la 01:00; desde la 01:00, a las 18:00: un día por medio.
+      const partidas = [];
+      for (const f of ["2032-02-01", "2032-02-02", "2032-02-03", "2032-02-04"]) partidas.push((await de(f)).partida);
+      expect([...new Set(partidas)].sort()).toEqual(["01:00", "08:00"]);
+      expect(partidas[0]).toBe(partidas[2]);
+      expect(partidas[0]).not.toBe(partidas[1]);
+      const riego = async (d: string, h: string) => (await get(`/turnos/riego?desde=${d}&hasta=${h}`).expect(200)).body;
+      const largo = await riego("2032-01-20", "2032-02-10");
+      const solo = await riego("2032-02-05", "2032-02-05");
+      expect(solo[0]).toEqual(largo.find((r: { fecha: string }) => r.fecha === "2032-02-05"));
+    });
+
+    it("guarda y devuelve el inicio y los bloques repetidos tal como van", async () => {
+      const F = "2032-02-20";
+      for (const inicio of ["08:00", "01:00", null]) {
+        const base = await de(F);
+        const turnos = Array.from({ length: 24 }, (_, orden) => ({ orden, bloques: orden < 4 ? ["6001P"] : orden < 6 ? ["6002P"] : [] }));
+        await put("/programa-diario", { fecha: F, inicio, turnos, siVersion: base.actualizadoEn ?? "sin-guardar" }).expect(200);
+        const leido = await de(F);
+        expect(leido.inicio).toBe(inicio);
+        expect(leido.turnos.map((t: { bloques: string[] }) => t.bloques)).toEqual(turnos.map((t) => t.bloques));
+        expect(leido.turnos[0].horaInicio).toBe(inicio ?? "17:00");
+      }
+      const dia = await db.programaDiario.findFirstOrThrow({ where: { campoId, fecha: new Date(F) }, include: { turnos: { include: { bloques: true } } } });
+      expect(dia.turnos.flatMap((t) => t.bloques)).toHaveLength(6);
+    });
+
+    it("una pestaña abierta de antes guarda el riego en el día que muestra", async () => {
+      const F = "2032-02-21";
+      const horas = Array.from({ length: 24 }, (_, i) => `${String((17 + i) % 24).padStart(2, "0")}:00`);
+      const turnos = horas.map((horaInicio, orden) => ({ orden, horaInicio, bloques: orden === 16 ? ["6001P"] : [] }));
+      await put("/programa-diario", { fecha: F, turnos, siVersion: "sin-guardar" }).expect(200);
+      expect((await de(F)).inicio).toBeNull();
+      const riego = (await get(`/turnos/riego?desde=${F}&hasta=2032-02-22`).expect(200)).body;
+      expect(riego.find((r: { fecha: string }) => r.fecha === F).tramos).toEqual([[540, 600]]);
+    });
+
+    it("los días por semana se conservan si el pedido no los trae, y lo dañado se lee como vacío", async () => {
+      const riegosSemana = { oriente: 5, poniente: 7, maxSecos: 1 };
+      await put("/planificacion/semana", semana(LUNES[0], 2, { riegosSemana })).expect(200);
+      const r = (await put("/planificacion/semana", semana(LUNES[0], 3)).expect(200)).body;
+      expect(r.config.riegosSemana).toEqual(riegosSemana);
+      await db.planSemana.updateMany({ where: { campoId, lunes: new Date(LUNES[0]) }, data: { riegosSemana: { oriente: "a" } } });
+      expect((await get(`/planificacion/semana?lunes=${LUNES[0]}`).expect(200)).body.config.riegosSemana).toBeNull();
+    });
+
+    it("una anotación fuera de la semana no bota el guardado, y un turno repetido se rechaza", async () => {
+      await put("/planificacion/semana", { ...semana(LUNES[0], 2), anotaciones: { "6001P|99999": { color: "rojo", nota: "" } } }).expect(200);
+      const t = { orden: 1, bloques: ["6001P"] };
+      await put("/programa-diario", { fecha: LUNES[0], turnos: [t, { ...t, bloques: ["6002P"] }] }).expect(400);
+    });
+  });
+
   describe("programa diario", () => {
     const [A, B] = ["2031-04-01", "2031-04-02"];
     const dia = (fecha: string, bloques: string[], x: object = {}) => ({ fecha, turnos: [{ orden: 3, bloques }], ...x });

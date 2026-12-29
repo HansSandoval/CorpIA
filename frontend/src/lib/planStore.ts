@@ -109,6 +109,8 @@ export interface TurnoGuardado {
 }
 
 export interface ProgramaDiarioGuardado {
+  /** Hora en que parte el día; sin ella (o null), formato anterior: desde las 17:00 del día antes. */
+  inicio?: string | null;
   turnos: TurnoGuardado[];
   nota: string | null;
   actualizadoEn?: string;
@@ -123,9 +125,10 @@ export const leerProgramaDiario = (campoId: string, fecha: string): ProgramaDiar
 export const guardarProgramaDiario = (
   campoId: string,
   fecha: string,
+  inicio: string | null,
   turnos: TurnoGuardado[],
   nota: string | null,
-): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { turnos, nota, actualizadoEn: new Date().toISOString() });
+): void => escribir(K_PROGRAMA_DIARIO(campoId, fecha), { inicio, turnos, nota, actualizadoEn: new Date().toISOString() });
 
 // ---------------------------------------------------------------- fertilización
 /** Lo que se edita en Fertilización: aplicaciones propias y ajustes sobre lo importado del libro. */

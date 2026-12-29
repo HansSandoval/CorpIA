@@ -144,6 +144,11 @@ button {
     font-size: 16px !important;
   }
 
+  /* El reloj no deja ver la hora completa; en el teléfono basta tocar el campo. */
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+
   /* Nada se sale del ancho de la pantalla: lo ancho se desplaza por dentro.
      `clip` y no `hidden`: `hidden` convierte al body en contenedor de
      desplazamiento y la barra superior deja de quedarse pegada. */

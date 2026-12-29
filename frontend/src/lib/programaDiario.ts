@@ -1,30 +1,25 @@
 /**
- * Motor de la programación diaria — puro. Reparte los bloques pendientes de
- * cada sector entre los 24 turnos del día, uno por hora exacta (`TURNOS_BASE`
- * si no se le pasan otras `horas`; el automático no inventa turnos, solo
- * decide qué bloque va en cada uno). El caudal simultáneo de cada turno (suma
- * de L/s de los bloques que abren ahí, a lo más uno por sector) queda lo más
- * cerca posible de la ventana [CAUDAL_MIN_LS, CAUDAL_MAX_LS] sin pasarse.
- * Heurística first-fit-decreasing: en cada turno, toma el primer bloque
- * pendiente de cada sector, los ordena de mayor a menor caudal, y los va
- * sumando mientras no se pase de la meta.
+ * Motor de la programación diaria — puro.
  *
- * Los turnos se llenan en orden de **prioridad horaria**, no en el orden del
- * día: primero el horario conveniente [VENTANA_INICIO, VENTANA_FIN]
- * (personal en planta), después la tarde hasta HORA_TARDE_FIN como segunda
- * opción, y recién al final la noche — solo si no alcanzó en las dos
- * anteriores. Como cada turno alcanza para casi todos los sectores a la vez,
- * en la práctica la noche solo se usa cuando un sector tiene más bloques
- * pendientes ese día que turnos en las franjas mejores.
+ * Un día son 24 turnos de una hora, seguidos, desde la hora en que parte el
+ * riego (`inicio`). Un bloque ocupa tantos turnos seguidos como horas riega:
+ * 2 h son dos turnos («6001P» a las 08:00 y a las 09:00), que es como lo leen
+ * los caseteros; la media hora no se anota (2,5 h → 2 turnos).
  *
- * También tiene las reglas de las **horas editables**: `horasDelDia` (qué
- * hora tiene cada turno de un día guardado), `armarTurnos` (valida y ordena
- * lo que llega del editor) y `ordenarPorHora`.
+ * `inicio` normal es `INICIO_DIA` (08:00). Si el riego del día anterior pasó
+ * de medianoche, el del día parte apenas termina ese (`encadenarDias`).
+ * `inicio: null` son los días guardados con el formato anterior, de las 17:00
+ * del día antes a las 16:59: se siguen leyendo tal como se guardaron.
+ *
+ * El automático (`generarProgramaDiario`) recorre las horas en orden. En cada
+ * una abre, en los sectores libres, los bloques que caben sin pasar de
+ * CAUDAL_MAX_LS (a lo más uno por sector). Prueba varias formas de elegir y se
+ * queda con la que termina antes.
  *
  * Port de `backend/src/programa-diario/programa-diario.logic.ts` — misma
  * lógica, duplicación deliberada (como `plan-auto.logic.ts` / `planAuto.ts`).
  */
-import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, HORA_TARDE_FIN, INICIO_JORNADA, TURNOS_BASE, VENTANA_FIN, VENTANA_INICIO } from "@/api/types";
+import { CAUDAL_MAX_LS, CAUDAL_MIN_LS, INICIO_DIA, INICIO_JORNADA, TURNOS_BASE } from "@/api/types";
 
 export interface TurnoGenerado {
   orden: number;
@@ -36,26 +31,33 @@ export interface ResultadoAuto {
   avisos: string[];
 }
 
-/** Órdenes de `horas` agrupados por prioridad: conveniente, tarde, noche. */
-function ordenPorPrioridad(horas: readonly string[]): number[] {
-  const conveniente: number[] = [];
-  const tarde: number[] = [];
-  const noche: number[] = [];
-  horas.forEach((hora, orden) => {
-    if (hora >= VENTANA_INICIO && hora <= VENTANA_FIN) conveniente.push(orden);
-    else if (hora > VENTANA_FIN && hora <= HORA_TARDE_FIN) tarde.push(orden);
-    else noche.push(orden);
-  });
-  return [...conveniente, ...tarde, ...noche];
+const FORMATO_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DIA_MIN = 1440;
+
+const aMin = (hora: string): number => {
+  const [h, m] = hora.split(":").map(Number);
+  return h * 60 + m;
+};
+const aHora = (min: number): string => {
+  const m = ((min % DIA_MIN) + DIA_MIN) % DIA_MIN;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+
+/** Las 24 horas de un día que parte a las `inicio`. */
+export const horasDesde = (inicio: string): string[] => TURNOS_BASE.map((_, i) => aHora(aMin(inicio) + i * 60));
+
+/** Turnos de una hora que ocupa un riego: las horas completas, al menos uno. */
+export const turnosDeRiego = (horas: number | null | undefined): number => Math.max(1, Math.floor((horas ?? 1) + 1e-6));
+
+/** Minutos desde que parte el día hasta `hora`. */
+function minutosDeJornada(hora: string, inicio: string | null): number {
+  return (((aMin(hora) - aMin(inicio ?? INICIO_JORNADA)) % DIA_MIN) + DIA_MIN) % DIA_MIN;
 }
 
-const FORMATO_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** Minutos desde el inicio de la jornada (17:00): 17:00 → 0, 00:00 → 420, 16:59 → 1439. */
-function minutosDeJornada(hora: string): number {
-  const [h, m] = hora.split(":").map(Number);
-  const [h0, m0] = INICIO_JORNADA.split(":").map(Number);
-  return (((h * 60 + m - (h0 * 60 + m0)) % 1440) + 1440) % 1440;
+/** Día calendario de un turno, contado desde la fecha del programa: 0 ese día, 1 el siguiente, -1 el anterior. */
+export function diaDeTurno(hora: string, inicio: string | null): number {
+  if (inicio === null) return hora >= INICIO_JORNADA ? -1 : 0;
+  return hora >= inicio ? 0 : 1;
 }
 
 /** Las horas con que se guardaron los días anteriores al cambio a hora exacta (17:30 … 16:30). */
@@ -66,9 +68,10 @@ const TURNOS_ANTERIORES = TURNOS_BASE.map((h) => h.replace(":00", ":30"));
  * él. Lo no guardado (turno vacío con la hora de siempre) toma la hora base;
  * un día guardado con las horas de antes (y media) se sigue mostrando con ellas.
  */
-export function horasDelDia(guardados: { orden: number; horaInicio: string }[]): string[] {
-  const anterior = guardados.length > 0 && guardados.every((t) => t.horaInicio === TURNOS_ANTERIORES[t.orden]);
-  const horas = [...(anterior ? TURNOS_ANTERIORES : TURNOS_BASE)];
+export function horasDelDia(guardados: { orden: number; horaInicio: string }[], inicio: string | null): string[] {
+  const anterior =
+    inicio === null && guardados.length > 0 && guardados.every((t) => t.horaInicio === TURNOS_ANTERIORES[t.orden]);
+  const horas = inicio !== null ? horasDesde(inicio) : [...(anterior ? TURNOS_ANTERIORES : TURNOS_BASE)];
   for (const t of guardados) if (t.orden >= 0 && t.orden < horas.length) horas[t.orden] = t.horaInicio;
   return horas;
 }
@@ -79,10 +82,10 @@ export interface TurnoArmado {
   bloques: string[];
 }
 
-/** Ordena los turnos por hora (desde el inicio de la jornada) y les vuelve a numerar el `orden`. */
-export function ordenarPorHora<T extends { orden: number; horaInicio: string }>(turnos: T[]): T[] {
+/** Ordena los turnos por hora (desde que parte el día) y les vuelve a numerar el `orden`. */
+export function ordenarPorHora<T extends { orden: number; horaInicio: string }>(turnos: T[], inicio: string | null): T[] {
   return [...turnos]
-    .sort((a, b) => minutosDeJornada(a.horaInicio) - minutosDeJornada(b.horaInicio))
+    .sort((a, b) => minutosDeJornada(a.horaInicio, inicio) - minutosDeJornada(b.horaInicio, inicio))
     .map((t, orden) => ({ ...t, orden }));
 }
 
@@ -95,6 +98,7 @@ export function ordenarPorHora<T extends { orden: number; horaInicio: string }>(
 export function armarTurnos(
   horasBase: readonly string[],
   editados: { orden: number; horaInicio?: string; bloques: string[] }[],
+  inicio: string | null,
 ): TurnoArmado[] {
   const turnos: TurnoArmado[] = horasBase.map((horaInicio, orden) => ({ orden, horaInicio, bloques: [] }));
   for (const e of editados) {
@@ -108,72 +112,194 @@ export function armarTurnos(
   }
   const repetida = turnos.find((t, i) => turnos.findIndex((o) => o.horaInicio === t.horaInicio) !== i);
   if (repetida) throw new Error(`Dos turnos no pueden tener la misma hora (${repetida.horaInicio}).`);
-  return ordenarPorHora(turnos);
+  return ordenarPorHora(turnos, inicio);
 }
 
+/** Lo que hay que guardar de un día: los turnos con bloques o con una hora distinta de la base. */
+export function turnosAGuardar(turnos: TurnoArmado[], inicio: string | null): TurnoArmado[] {
+  const base = inicio !== null ? horasDesde(inicio) : TURNOS_BASE;
+  return turnos.filter((t) => t.bloques.length > 0 || t.horaInicio !== base[t.orden]);
+}
+
+// ─────────────────────────────────────────────────────────────── automático
+
+interface Riego {
+  sector: string;
+  codigo: string;
+  caudal: number;
+  turnos: number;
+}
+
+interface Intento {
+  turnos: string[][];
+  sinLugar: Riego[];
+  /** Turnos con riego: cuanto menos, antes termina. */
+  largo: number;
+}
+
+type Prioridad = (r: Riego, colaDelSector: Riego[]) => number;
+
+const total = (rs: Riego[], de: (r: Riego) => number) => rs.reduce((a, r) => a + de(r), 0);
+
+/** Qué sector se abre primero cuando no caben todos: el de más caudal, el que más horas debe o el que más agua debe. */
+const PRIORIDADES: Prioridad[] = [
+  (r) => r.caudal,
+  (_, cola) => total(cola, (r) => r.turnos),
+  (_, cola) => total(cola, (r) => r.turnos * r.caudal),
+];
+
+function intentar(riegos: Riego[], nTurnos: number, prioridad: Prioridad, saltarse: boolean): Intento {
+  const colas = new Map<string, Riego[]>();
+  for (const r of riegos) colas.set(r.sector, [...(colas.get(r.sector) ?? []), r]);
+  const turnos: string[][] = Array.from({ length: nTurnos }, () => []);
+  let abiertos: { riego: Riego; hasta: number }[] = [];
+  let largo = 0;
+
+  for (let t = 0; t < nTurnos; t++) {
+    abiertos = abiertos.filter((a) => a.hasta > t);
+    let suma = total(abiertos.map((a) => a.riego), (r) => r.caudal);
+    const abrir = (riego: Riego) => {
+      const cola = colas.get(riego.sector)!;
+      cola.splice(cola.indexOf(riego), 1);
+      abiertos.push({ riego, hasta: t + riego.turnos });
+      suma += riego.caudal;
+    };
+    // Un riego no se corta: si no caben todas sus horas en lo que queda del día, no parte.
+    const libres = [...colas.entries()]
+      .filter(([s]) => !abiertos.some((a) => a.riego.sector === s))
+      .map(([, cola]) => ({ cola, caben: cola.filter((r) => t + r.turnos <= nTurnos) }))
+      .filter((l) => l.caben.length > 0)
+      .sort((a, b) => prioridad(b.caben[0], b.cola) - prioridad(a.caben[0], a.cola));
+    for (const { caben } of libres) {
+      const riego = (saltarse ? caben : caben.slice(0, 1)).find((r) => suma + r.caudal <= CAUDAL_MAX_LS + 1e-6);
+      if (riego) abrir(riego);
+    }
+    // Un bloque que solo ya pasa la meta se riega igual, sin compañía.
+    if (!abiertos.length && libres.length) {
+      abrir(libres.map((l) => l.caben[0]).reduce((a, b) => (b.caudal < a.caudal ? b : a)));
+    }
+    turnos[t] = abiertos.map((a) => a.riego.codigo);
+    if (abiertos.length) largo = t + 1;
+  }
+  return { turnos, sinLugar: [...colas.values()].flat(), largo };
+}
+
+/** «08:00 a 10:00 (16.4), 14:00 (9.0)»: junta las horas seguidas con el mismo caudal. */
+function listarHoras(filas: { orden: number; hora: string; suma: number }[]): string {
+  const grupos: { desde: string; hasta: string; orden: number; suma: string }[] = [];
+  for (const f of filas) {
+    const u = grupos[grupos.length - 1];
+    const suma = f.suma.toFixed(1);
+    if (u && u.orden === f.orden - 1 && u.suma === suma) Object.assign(u, { hasta: f.hora, orden: f.orden });
+    else grupos.push({ desde: f.hora, hasta: f.hora, orden: f.orden, suma });
+  }
+  return grupos.map((g) => `${g.desde === g.hasta ? g.desde : `${g.desde} a ${g.hasta}`} (${g.suma})`).join(", ");
+}
+
+/**
+ * Reparte los bloques de cada sector en las horas del día, en orden desde la
+ * primera. `horasPorBloque`: horas de riego de cada uno (sin ellas, una).
+ */
 export function generarProgramaDiario(
   bloquesPorSector: Record<string, string[]>,
   caudalPorBloque: Map<string, number>,
-  horas: readonly string[] = TURNOS_BASE,
+  horas: readonly string[] = horasDesde(INICIO_DIA),
+  horasPorBloque: Record<string, number> = {},
 ): ResultadoAuto {
-  const colas = new Map(Object.entries(bloquesPorSector).map(([s, arr]) => [s, [...arr]]));
-  const turnos: TurnoGenerado[] = horas.map((_, orden) => ({ orden, bloques: [] as string[] }));
-  // Se juntan con su `orden` y se ordenan al final por hora (no por prioridad
-  // de llenado) — así se leen en el mismo orden que las filas de la tabla.
-  const avisosPorOrden: { orden: number; texto: string }[] = [];
-  const pendientes = () => [...colas.values()].reduce((a, q) => a + q.length, 0);
+  const riegos: Riego[] = Object.entries(bloquesPorSector).flatMap(([sector, codigos]) =>
+    [...new Set(codigos)].map((codigo) => ({
+      sector,
+      codigo,
+      caudal: caudalPorBloque.get(codigo) ?? 0,
+      turnos: turnosDeRiego(horasPorBloque[codigo]),
+    })),
+  );
 
-  for (const orden of ordenPorPrioridad(horas)) {
-    if (pendientes() === 0) break;
-    type Candidato = { sector: string; codigo: string; caudal: number };
-    const candidatos: Candidato[] = [];
-    for (const [sector, cola] of colas) {
-      if (cola.length) {
-        const codigo = cola[0];
-        candidatos.push({ sector, codigo, caudal: caudalPorBloque.get(codigo) ?? 0 });
-      }
+  let mejor: Intento | null = null;
+  for (const saltarse of [false, true]) {
+    for (const p of PRIORIDADES) {
+      const i = intentar(riegos, horas.length, p, saltarse);
+      const [a, b] = [total(i.sinLugar, (r) => r.turnos), mejor ? total(mejor.sinLugar, (r) => r.turnos) : Infinity];
+      if (!mejor || a < b || (a === b && i.largo < mejor.largo)) mejor = i;
     }
-    candidatos.sort((a, b) => b.caudal - a.caudal);
-
-    const elegidos: Candidato[] = [];
-    let suma = 0;
-    for (const c of candidatos) {
-      if (suma + c.caudal <= CAUDAL_MAX_LS) {
-        elegidos.push(c);
-        suma += c.caudal;
-      }
-    }
-
-    const horaInicio = horas[orden];
-    if (!elegidos.length) {
-      const masChico = [...candidatos].sort((a, b) => a.caudal - b.caudal)[0];
-      if (masChico) {
-        elegidos.push(masChico);
-        suma = masChico.caudal;
-        avisosPorOrden.push({
-          orden,
-          texto: `Turno ${horaInicio}: ${masChico.codigo} solo ya suma ${suma.toFixed(1)} L/s, sobre la meta de ${CAUDAL_MAX_LS}.`,
-        });
-      }
-    } else if (suma < CAUDAL_MIN_LS) {
-      avisosPorOrden.push({
-        orden,
-        texto: `Turno ${horaInicio}: quedó en ${suma.toFixed(1)} L/s, bajo la meta de ${CAUDAL_MIN_LS}.`,
-      });
-    }
-
-    for (const c of elegidos) colas.get(c.sector)!.shift();
-    turnos[orden].bloques = elegidos.map((c) => c.codigo);
   }
+  const { turnos, sinLugar } = mejor!;
 
-  const avisos = avisosPorOrden
-    .sort((a, b) => a.orden - b.orden)
-    .map((a) => a.texto);
-
-  const sobrantes = pendientes();
-  if (sobrantes > 0) {
-    avisos.push(`Quedaron ${sobrantes} bloques sin turno disponible — no alcanzaron los ${horas.length} turnos del día.`);
+  const sumas = turnos.map((bloques, orden) => ({
+    orden,
+    hora: horas[orden],
+    n: bloques.length,
+    suma: bloques.reduce((a, c) => a + (caudalPorBloque.get(c) ?? 0), 0),
+  }));
+  const avisos: string[] = [];
+  const sobre = sumas.filter((s) => s.suma > CAUDAL_MAX_LS + 1e-6);
+  const bajo = sumas.filter((s) => s.n > 0 && s.suma < CAUDAL_MIN_LS);
+  if (sobre.length) avisos.push(`Sobre la meta de ${CAUDAL_MAX_LS} L/s: ${listarHoras(sobre)}.`);
+  if (bajo.length) avisos.push(`Bajo la meta de ${CAUDAL_MIN_LS} L/s: ${listarHoras(bajo)}.`);
+  if (sinLugar.length) {
+    avisos.push(`No caben en las ${horas.length} horas del día: ${sinLugar.map((r) => `${r.codigo} (${r.turnos} h)`).join(", ")}.`);
   }
+  return { turnos: turnos.map((bloques, orden) => ({ orden, bloques })), avisos };
+}
 
-  return { turnos, avisos };
+// ─────────────────────────────────────────────────────── un día tras otro
+
+/** Minutos desde las 00:00 de la fecha del programa hasta que termina su riego (null = no riega). */
+export function finDelRiego(horasConRiego: string[], inicio: string | null): number | null {
+  if (!horasConRiego.length) return null;
+  return Math.max(...horasConRiego.map((h) => diaDeTurno(h, inicio) * DIA_MIN + aMin(h) + 60));
+}
+
+/** Hora a la que parte un día, según a qué hora terminó el riego del anterior. */
+export function partidaTras(finAnterior: number | null): string {
+  return finAnterior !== null && finAnterior > DIA_MIN ? aHora(finAnterior) : INICIO_DIA;
+}
+
+export interface DiaPorEncadenar {
+  fecha: string;
+  /** Lo guardado en la programación diaria; manda sobre la planificación. */
+  guardado?: { inicio: string | null; horasConRiego: string[] };
+  /** Lo planificado para ese día. */
+  bloquesPorSector?: Record<string, string[]>;
+  horasPorBloque?: Record<string, number>;
+}
+
+export interface DiaEncadenado {
+  fecha: string;
+  /** Hora a la que puede partir según el día anterior. */
+  partida: string;
+  inicio: string | null;
+  horasConRiego: string[];
+  origen: "programa" | "planificacion";
+}
+
+/**
+ * Desde qué día hay que seguir el riego para saber a qué hora parte `desde`: el
+ * último anterior que no depende del día previo (guardado, o sin riego). -1 = no
+ * está entre `dias` y hay que mirar más atrás. Partir de un día cualquiera daría
+ * una hora distinta según la fecha que se consulte.
+ */
+export function corteDeCadena(dias: DiaPorEncadenar[], desde: string): number {
+  let i = dias.length - 1;
+  while (i >= 0 && (dias[i].fecha >= desde || (!dias[i].guardado && Object.keys(dias[i].bloquesPorSector ?? {}).length > 0))) i--;
+  return i;
+}
+
+/** Sigue el riego de un día al otro. `dias`: fechas seguidas, en orden. */
+export function encadenarDias(dias: DiaPorEncadenar[], caudalPorBloque: Map<string, number>): DiaEncadenado[] {
+  let fin: number | null = null;
+  return dias.map((d) => {
+    const partida = partidaTras(fin);
+    let inicio: string | null = partida;
+    let horasConRiego: string[] = [];
+    if (d.guardado) {
+      ({ inicio, horasConRiego } = d.guardado);
+    } else if (d.bloquesPorSector && Object.keys(d.bloquesPorSector).length) {
+      const horas = horasDesde(partida);
+      const { turnos } = generarProgramaDiario(d.bloquesPorSector, caudalPorBloque, horas, d.horasPorBloque);
+      horasConRiego = turnos.filter((t) => t.bloques.length > 0).map((t) => horas[t.orden]);
+    }
+    fin = finDelRiego(horasConRiego, inicio);
+    return { fecha: d.fecha, partida, inicio, horasConRiego, origen: d.guardado ? "programa" : "planificacion" };
+  });
 }

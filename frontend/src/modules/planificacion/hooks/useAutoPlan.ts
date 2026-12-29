@@ -1,11 +1,11 @@
 /**
- * Config y generación del plan automático (histórico ETo / frecuencia fija).
+ * Config y generación del plan automático (histórico ETo / frecuencia fija / riegos por semana).
  * Ver PLANIFICACION_DISEÑO.md §5 (motor) y §Q8 (confirma antes de pisar lo
  * manual — de ahí `conflicto`).
  */
 import { useEffect, useState } from "react";
 import { api } from "@/api";
-import type { Bloque, ModoAuto, OrigenCelda, PlanSemana } from "@/api";
+import type { Bloque, ModoAuto, OrigenCelda, PlanSemana, RiegosSemana } from "@/api";
 import type { Semana } from "@/lib/semana";
 import { mergeAuto, nulos, type ResultadoSemana } from "../planUtils";
 
@@ -13,17 +13,22 @@ export function useAutoPlan(params: {
   campoId: string;
   semanas: Semana[];
   bloques: Bloque[];
+  planes: Record<string, PlanSemana>;
   planesRef: React.MutableRefObject<Record<string, PlanSemana>>;
   guardarAhora: (lunes: string) => Promise<void>;
   actualizar: (lunes: string, mut: (p: PlanSemana) => PlanSemana) => void;
   ofrecerDeshacer: (texto: string, antes: (PlanSemana | undefined)[]) => void;
 }) {
-  const { campoId, semanas, bloques, planesRef, guardarAhora, actualizar, ofrecerDeshacer } = params;
+  const { campoId, semanas, bloques, planes, planesRef, guardarAhora, actualizar, ofrecerDeshacer } = params;
   const clavesSemanas = semanas.map((s) => s.lunes).join(",");
 
   const [autoAbierto, setAutoAbierto] = useState(false);
   const [modoAuto, setModoAuto] = useState<ModoAuto>("historico");
   const [frecuenciaDias, setFrecuenciaDias] = useState(2);
+  // Mientras no se elija otra cosa, lo último guardado en las semanas a la vista.
+  const [riegosElegidos, setRiegosSemana] = useState<RiegosSemana | null>(null);
+  const riegosSemana =
+    riegosElegidos ?? semanas.map((s) => planes[s.lunes]?.config.riegosSemana).find((r) => r) ?? { oriente: 6, poniente: 7, maxSecos: 1 };
   const [rango, setRango] = useState<{ desde: string; hasta: string }>({ desde: "", hasta: "" });
   const [bloquesSel, setBloquesSel] = useState<Set<string>>(new Set());
   const [conflicto, setConflicto] = useState<ResultadoSemana[] | null>(null);
@@ -39,7 +44,11 @@ export function useAutoPlan(params: {
     for (const { lunes, res } of rs)
       actualizar(lunes, (p) => ({
         ...mergeAuto(p, res, modo, bloques),
-        config: { modo: modoAuto, frecuenciaDias },
+        config: {
+          modo: modoAuto,
+          frecuenciaDias,
+          riegosSemana: modoAuto === "semanal" ? riegosSemana : p.config.riegosSemana,
+        },
       }));
     ofrecerDeshacer("Plan automático aplicado", antes);
     setConflicto(null);
@@ -55,14 +64,18 @@ export function useAutoPlan(params: {
       for (const s of semanas) {
         const p = planesRef.current[s.lunes];
         if (!p) continue;
-        const esFrec = modoAuto === "frecuencia";
+        const conRango = modoAuto !== "historico";
+        const esSemanal = modoAuto === "semanal";
         const res = await api.autoPlan(campoId, {
           lunes: s.lunes,
           modo: modoAuto,
           frecuenciaDias,
-          desde: esFrec ? rango.desde : undefined,
-          hasta: esFrec ? rango.hasta : undefined,
-          bloques: esFrec && bloquesSel.size ? [...bloquesSel] : undefined,
+          riegosSemana: esSemanal ? riegosSemana : undefined,
+          // La semana anterior recién planificada todavía no está guardada: sin ella, el domingo y el lunes podrían quedar secos.
+          horasPrevias: esSemanal ? rs[rs.length - 1]?.res.horas : undefined,
+          desde: conRango ? rango.desde : undefined,
+          hasta: conRango ? rango.hasta : undefined,
+          bloques: conRango && bloquesSel.size ? [...bloquesSel] : undefined,
           horasActuales: p.horas,
           origenActual: p.origen,
         });
@@ -131,6 +144,8 @@ export function useAutoPlan(params: {
     setModoAuto,
     frecuenciaDias,
     setFrecuenciaDias,
+    riegosSemana,
+    setRiegosSemana,
     rango,
     setRango,
     bloquesSel,

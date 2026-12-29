@@ -152,31 +152,32 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
     it("un día sin guardar parte con 24 turnos en hora exacta", async () => {
       const res = await api().get(`${url}?fecha=${FECHA}`).expect(200);
       expect(res.body.turnos).toHaveLength(24);
-      expect(res.body.turnos[0].horaInicio).toBe("17:00");
+      expect(res.body.turnos[0].horaInicio).toBe("08:00");
+      expect(res.body).toMatchObject({ inicio: "08:00", partida: "08:00", guardado: false });
       expect(res.body.turnos.every((t: { horaInicio: string }) => t.horaInicio.endsWith(":00"))).toBe(true);
     });
 
     it("guarda la hora cambiada de un turno (también vacío) y lo devuelve en orden de hora", async () => {
       const turnos = [
-        { orden: 15, horaInicio: "08:15", bloques: [BLOQUE_REAL] },
-        { orden: 16, horaInicio: "09:40", bloques: [] },
+        { orden: 15, horaInicio: "23:15", bloques: [BLOQUE_REAL] },
+        { orden: 16, horaInicio: "00:40", bloques: [] },
       ];
       const put = await api().put(url).send({ fecha: FECHA, turnos }).expect(200);
       const horas = put.body.turnos.map((t: { horaInicio: string }) => t.horaInicio);
       expect(horas).toHaveLength(24);
-      expect(horas[15]).toBe("08:15");
-      expect(horas[16]).toBe("09:40");
+      expect(horas[15]).toBe("23:15");
+      expect(horas[16]).toBe("00:40");
       expect(put.body.turnos[15].bloques).toEqual([BLOQUE_REAL]);
 
       const get = await api().get(`${url}?fecha=${FECHA}`).expect(200);
-      expect(get.body.turnos[15]).toMatchObject({ horaInicio: "08:15", bloques: [BLOQUE_REAL] });
-      expect(get.body.turnos[16]).toMatchObject({ horaInicio: "09:40", bloques: [] });
+      expect(get.body.turnos[15]).toMatchObject({ horaInicio: "23:15", bloques: [BLOQUE_REAL] });
+      expect(get.body.turnos[16]).toMatchObject({ horaInicio: "00:40", bloques: [] });
     });
 
     it("un turno sin hora en el pedido conserva la que ya tenía el día", async () => {
       await api().put(url).send({ fecha: FECHA, turnos: [{ orden: 15, bloques: [BLOQUE_REAL] }] }).expect(200);
       const get = await api().get(`${url}?fecha=${FECHA}`).expect(200);
-      expect(get.body.turnos[15].horaInicio).toBe("08:15");
+      expect(get.body.turnos[15].horaInicio).toBe("23:15");
     });
 
     it("400 con una hora mal escrita o repetida", async () => {
@@ -192,6 +193,22 @@ describe("HTTP (e2e-lite) — validación de DTOs, logueado como admin, sin Post
         .send({ fecha: FECHA, bloquesPorSector: { "600": [BLOQUE_REAL] }, horas })
         .expect(201);
       expect(res.body.turnos[0].bloques).toEqual([BLOQUE_REAL]);
+    });
+
+    it("el automático repite el bloque las horas que riega, y rechaza horas que no existen", async () => {
+      const pedido = (h: unknown) => api().post(`${url}/auto`).send({ fecha: FECHA, bloquesPorSector: { "600": [BLOQUE_REAL] }, horasPorBloque: { [BLOQUE_REAL]: h } });
+      const res = await pedido(2.5).expect(201);
+      expect(res.body.turnos.filter((t: { bloques: string[] }) => t.bloques.length).map((t: { orden: number }) => t.orden)).toEqual([0, 1]);
+      for (const h of [-1, 25, "2", null]) await pedido(h).expect(400);
+    });
+
+    it("la hora de inicio se guarda con el día; una mal escrita es 400", async () => {
+      const F = "2040-03-20";
+      await api().put(url).send({ fecha: F, inicio: "01:00", turnos: [{ orden: 0, bloques: [BLOQUE_REAL] }] }).expect(200);
+      const get = await api().get(`${url}?fecha=${F}`).expect(200);
+      expect(get.body.inicio).toBe("01:00");
+      expect(get.body.turnos[0]).toMatchObject({ horaInicio: "01:00", bloques: [BLOQUE_REAL] });
+      await api().put(url).send({ fecha: F, inicio: "1:00", turnos: [] }).expect(400);
     });
   });
 

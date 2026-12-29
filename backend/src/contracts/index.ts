@@ -148,7 +148,14 @@ export interface SemanaDatos {
 
 export type ColorCelda = "rojo" | "amarillo" | "azul" | "verde";
 export type OrigenCelda = "auto" | "manual";
-export type ModoAuto = "frecuencia" | "historico";
+export type ModoAuto = "frecuencia" | "historico" | "semanal";
+
+/** Modo "semanal": cuántos riegos por semana lleva cada zona y cuántos días seguidos aguanta sin regar. */
+export interface RiegosSemana {
+  oriente: number;
+  poniente: number;
+  maxSecos: number;
+}
 
 export interface AnotacionCelda {
   color: ColorCelda | null;
@@ -158,6 +165,7 @@ export interface AnotacionCelda {
 export interface ConfigAuto {
   modo: ModoAuto;
   frecuenciaDias: number; // usado con modo="frecuencia"
+  riegosSemana?: RiegosSemana | null; // usado con modo="semanal"
 }
 
 /** Plan de una semana: el punto de partida del sistema fusionado con lo guardado. */
@@ -225,6 +233,10 @@ export interface AutoPlanRequest {
   lunes: string;
   modo: ModoAuto;
   frecuenciaDias?: number;
+  /** Con modo="semanal". */
+  riegosSemana?: RiegosSemana;
+  /** Horas de la semana anterior cuando se planifican varias de una vez (lo guardado todavía es lo de antes). */
+  horasPrevias?: Record<string, (number | null)[]>;
   /** Acotar la generación a un rango de fechas ISO (inclusive). Por defecto,
    *  toda la semana. Útil sobre todo en modo frecuencia. */
   desde?: string;
@@ -548,27 +560,20 @@ export interface ResumenCampo {
  * para no salirse de la ventana de caudal del sistema. Un turno tiene a lo
  * más un bloque por sector (una sola válvula abierta por sector a la vez).
  *
- * Los turnos son 24, uno por hora **exacta** (17:00, 18:00 … 16:00; la jornada
- * va de las 17:00 a las 16:59, el mismo corte del ICC). `TURNOS_BASE` son las
- * horas con que parte un día nuevo; la hora de cada turno se puede cambiar
- * en la programación de ese día y se guarda con él (`ProgramaDiarioTurno.
- * horaInicio`). `VENTANA_INICIO`/`VENTANA_FIN` marcan el horario conveniente
- * de riego, con personal en planta (08:00-16:00); fuera de esa ventana el
- * riego sigue solo (controlador automático), así que un turno ahí no implica
- * horas extra de nadie — es solo una referencia visual.
- *
- * El generador automático (`generarProgramaDiario`) prioriza los turnos en
- * 3 niveles: 1° `VENTANA_INICIO`–`VENTANA_FIN` (horario conveniente), 2° la
- * tarde hasta `HORA_TARDE_FIN`, y recién al final la noche — solo si no
- * alcanzó en los dos anteriores.
+ * Los turnos son 24, de una hora, seguidos desde `inicio`. Un bloque se repite
+ * tantas horas seguidas como riega. La hora de cada turno se puede cambiar y se
+ * guarda con el día (`ProgramaDiarioTurno.horaInicio`). `TURNOS_BASE` son las
+ * horas de los días guardados con el formato anterior (`inicio: null`).
+ * `VENTANA_INICIO`/`VENTANA_FIN` marcan el horario con personal en planta.
  * Ver PLANIFICACION_DISEÑO.md (programa diario) y CAUDAL_MIN/CAUDAL_MAX abajo.
  */
 export const CAUDAL_MIN_LS = 68;
 export const CAUDAL_MAX_LS = 82;
 export const VENTANA_INICIO = "08:00";
 export const VENTANA_FIN = "16:00";
-export const HORA_TARDE_FIN = "19:00";
-/** Primera hora de la jornada: el día de riego va de las 17:00 a las 16:59 del día siguiente. */
+/** Hora a la que parte el riego de un día, salvo que el del día anterior haya pasado de medianoche. */
+export const INICIO_DIA = "08:00";
+/** Corte del ICC (y de los programas guardados con el formato anterior): de las 17:00 a las 16:59 del día siguiente. */
 export const INICIO_JORNADA = "17:00";
 
 export const TURNOS_BASE: readonly string[] = [
@@ -578,13 +583,17 @@ export const TURNOS_BASE: readonly string[] = [
 ];
 
 export interface ProgramaDiarioTurno {
-  orden: number; // posición en el día (0 = primer turno de la jornada)
-  horaInicio: string; // "HH:MM" — editable por turno; los turnos van en orden de hora desde INICIO_JORNADA
+  orden: number; // posición en el día (0 = primer turno)
+  horaInicio: string; // "HH:MM" — editable por turno; los turnos van en orden de hora desde `inicio`
   bloques: string[]; // códigos de bloque, a lo más uno por sector
 }
 
 export interface ProgramaDiario {
   fecha: string; // YYYY-MM-DD
+  /** Hora en que parten los 24 turnos; null = formato anterior (desde las 17:00 del día antes). */
+  inicio: string | null;
+  /** Hora a la que queda libre el riego según el día anterior (`INICIO_DIA` si no pasó de medianoche). */
+  partida: string;
   turnos: ProgramaDiarioTurno[]; // siempre 24, en orden de hora
   guardado: boolean;
   /** Instructivo editable que va arriba de la tabla (rojo, en el impreso/descargado). */
@@ -595,6 +604,8 @@ export interface ProgramaDiario {
 
 export interface ProgramaDiarioInput {
   fecha: string;
+  /** Igual que `ProgramaDiario.inicio`. Sin él, el día conserva el que tenía. */
+  inicio?: string | null;
   /**
    * Una entrada por turno (24), con lo que quedó asignado. `horaInicio` es
    * opcional: sin ella el turno conserva la hora que ya tenía ese día.
@@ -613,7 +624,9 @@ export const NOTA_PROGRAMA_DIARIO_DEFECTO =
 export interface ProgramaDiarioAutoRequest {
   fecha: string;
   bloquesPorSector: Record<string, string[]>;
-  /** Horas de los turnos del día (24, en orden); sin ellas se usan las de `TURNOS_BASE`. */
+  /** Horas que riega cada bloque ese día; sin ellas, una. */
+  horasPorBloque?: Record<string, number>;
+  /** Horas de los turnos del día (24, en orden); sin ellas, desde `INICIO_DIA`. */
   horas?: string[];
 }
 

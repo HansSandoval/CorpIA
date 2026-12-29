@@ -173,11 +173,12 @@ export class PlanificacionService {
     // Ancla: último riego real + último riego planificado la semana anterior
     // (así planificar semana tras semana encadena la frecuencia).
     const ultimoRiego = await this.fuente.ultimoRiegoPrevio(campoId, lunes);
-    const prev = await this.store.leerPlan(campoId, sumarDias(lunes, -7));
-    if (prev) {
+    // Al planificar varias semanas de una vez, la anterior viene en el pedido: lo guardado todavía es lo de antes.
+    const horasPrevias = req.horasPrevias ?? (await this.store.leerPlan(campoId, sumarDias(lunes, -7)))?.horas;
+    if (horasPrevias) {
       const prevDias = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, -7 + i));
       for (const b of bloques) {
-        const h = prev.horas[b.id];
+        const h = horasPrevias[b.id];
         if (!h) continue;
         for (let d = 6; d >= 0; d--) {
           if (h[d] != null) {
@@ -193,7 +194,7 @@ export class PlanificacionService {
     // qué repartir riegos: el automático no los toca, se planifican a mano.
     const bloquesAuto: BloqueAuto[] = bloques.flatMap((b) => {
       const zona = zonaDe(b);
-      return zona ? [{ id: b.id, zona, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
+      return zona ? [{ id: b.id, zona, sector: b.sector, caudalLs: b.caudalLs, mmPorRiego: b.mmPorRiego, horasNormales: b.horasNormales ?? 2 }] : [];
     });
 
     const largoResuelto = await this.riegoLargoResuelto(campoId);
@@ -202,6 +203,7 @@ export class PlanificacionService {
       dias,
       modo: req.modo,
       frecuenciaDias: req.frecuenciaDias ?? 2,
+      riegosSemana: req.riegosSemana,
       bloques: bloquesAuto,
       pctReposicion: c.pctReposicionPorZona(plantillas),
       etoDia: (iso) => c.etoDiaRef(eto, iso),

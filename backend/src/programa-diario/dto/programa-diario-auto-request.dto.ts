@@ -1,6 +1,6 @@
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, Matches } from "class-validator";
 import { TURNOS_BASE } from "../../contracts";
-import { IsIsoDate, IsRecordOfStringArrays } from "../../common/validators/dominio.validators";
+import { IsIsoDate, IsRecordOfHoras, IsRecordOfStringArrays } from "../../common/validators/dominio.validators";
 
 /** Cuerpo del `POST /campos/:campoId/programa-diario/auto`. */
 export class ProgramaDiarioAutoRequestDto {
@@ -10,7 +10,12 @@ export class ProgramaDiarioAutoRequestDto {
   @IsRecordOfStringArrays()
   bloquesPorSector!: Record<string, string[]>;
 
-  /** Horas de los turnos del día (las 24, en orden); sin ellas, las de `TURNOS_BASE`. */
+  /** Horas de riego de cada bloque ese día (código → horas); sin ellas, una. */
+  @IsOptional()
+  @IsRecordOfHoras()
+  horasPorBloque?: Record<string, number>;
+
+  /** Horas de los turnos del día (las 24, en orden); sin ellas, desde `INICIO_DIA`. */
   @IsOptional()
   @IsArray()
   @ArrayMinSize(TURNOS_BASE.length)

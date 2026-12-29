@@ -184,12 +184,6 @@ export class PrismaFalso {
     },
   };
 
-  programaDiario = {
-    findMany: async () => [
-      { fecha: new Date("2026-12-02T00:00:00Z"), turnos: [{ horaInicio: "21:00", _count: { bloques: 3 } }, { horaInicio: "08:00", _count: { bloques: 2 } }] },
-    ],
-  };
-
   $transaction = async (arg: unknown) => {
     if (typeof arg === "function") return (arg as (tx: this) => Promise<unknown>)(this);
     return Promise.all(arg as Promise<unknown>[]);

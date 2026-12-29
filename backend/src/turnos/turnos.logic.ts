@@ -3,7 +3,7 @@
  * frontend (`frontend/src/lib/turnos.ts`); acá solo se revisa la forma de lo
  * que se guarda y se arma el riego por día desde la programación diaria.
  */
-import { INICIO_JORNADA } from "../contracts";
+import { diaDeTurno, type DiaEncadenado } from "../programa-diario/programa-diario.logic";
 
 /** Lo más que se guarda del historial de cambios (los más nuevos primero). */
 export const MAX_CAMBIOS = 300;
@@ -135,13 +135,6 @@ export interface TurnosRiegoDia {
   origen: OrigenRiegoTurnos;
 }
 
-export interface ProgramaParaTurnos {
-  fecha: string;
-  /** Guardado en la programación diaria, o el automático armado con la planificación. */
-  origen: OrigenRiegoTurnos;
-  turnos: { horaInicio: string; bloques: number }[];
-}
-
 const DIA_MS = 86_400_000;
 export const sumarDias = (iso: string, n: number): string => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DIA_MS).toISOString().slice(0, 10);
 const aMin = (hhmm: string): number => {
@@ -151,19 +144,18 @@ const aMin = (hhmm: string): number => {
 
 /**
  * Riego por día calendario (00:00 → 24:00) para Turnos. Cada turno de la
- * programación diaria con bloques es una hora de riego; la programación del
- * día F va de las 17:00 de F-1 a las 16:59 de F. Solo trae los días que
+ * programación diaria con bloques es una hora de riego. Solo trae los días que
  * tienen algo programado.
  */
-export function riegoParaTurnos(programas: ProgramaParaTurnos[], desde: string, hasta: string): TurnosRiegoDia[] {
+export function riegoParaTurnos(programas: DiaEncadenado[], desde: string, hasta: string): TurnosRiegoDia[] {
   const porDia = new Map<string, [number, number][]>();
   const guardado = new Set<string>();
   for (const p of programas) {
-    for (const t of p.turnos) {
-      if (!t.bloques || !HORA.test(t.horaInicio)) continue;
-      const dia = t.horaInicio >= INICIO_JORNADA ? sumarDias(p.fecha, -1) : p.fecha;
+    for (const h of p.horasConRiego) {
+      if (!HORA.test(h)) continue;
+      const dia = sumarDias(p.fecha, diaDeTurno(h, p.inicio));
       if (dia < desde || dia > hasta) continue;
-      const m = aMin(t.horaInicio);
+      const m = aMin(h);
       const lista = porDia.get(dia) ?? [];
       lista.push([m, Math.min(m + 60, 1440)]);
       porDia.set(dia, lista);

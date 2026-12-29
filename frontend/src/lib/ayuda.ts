@@ -43,7 +43,7 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
       titulo: "Planificar automático",
       texto: "Planificar automático",
       explicacion:
-        "Reparte los riegos solo, según la demanda de agua del mes (ETo) y el % de reposición de cada zona. Respeta lo que ya se escribió a mano. Después se puede corregir cualquier celda.",
+        "Reparte los riegos solo. Se elige cómo: «histórico ETo», según la demanda de agua del mes y el % de reposición de cada zona; «frecuencia fija», cada tantos días; o «días por semana», cuántos días se riega y cuántos no en Poniente y Oriente, y cuántos seguidos pueden quedar sin riego (los sectores descansan en días distintos). Antes de reemplazar algo escrito a mano, pregunta. Después se puede corregir cualquier celda.",
       consejo: "Planifica primero la semana: la programación diaria y la fertilización salen de estos riegos.",
     },
     {
@@ -56,7 +56,7 @@ export const PASOS_AYUDA: Record<ModuloId, PasoAyuda[]> = {
       titulo: "Programación diaria",
       selector: '[title="Programación diaria de este día"]',
       explicacion:
-        "Al hacer clic en el encabezado de un día se abre la programación diaria: a qué hora riega cada bloque, en turnos de una hora, sin pasarse del caudal del sistema. Las horas se pueden cambiar y se descarga en Excel o PDF.",
+        "Al hacer clic en el encabezado de un día se abre la programación diaria: a qué hora riega cada bloque, en turnos de una hora. Un bloque se repite tantas horas seguidas como riega: si son 2 horas, sale a las 08:00 y a las 09:00. El día parte a las 08:00, o cuando termina el riego del día anterior si pasó de medianoche. Un riego se arrastra completo a otra hora o a otro día, y todo se descarga en Excel o PDF.",
     },
     {
       titulo: "Detalle de un bloque",

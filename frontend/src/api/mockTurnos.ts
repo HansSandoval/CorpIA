@@ -1,13 +1,17 @@
 /**
  * Turnos en el banco de pruebas: lo editado queda en el `localStorage`. El
- * riego sale de la programación diaria guardada; los días que no la tienen
- * llevan un riego estimado (variado, para ver todos los casos del acuerdo).
+ * riego sale de la programación diaria y de la planificación guardadas; las
+ * semanas sin nada guardado llevan un riego estimado (variado, para ver todos
+ * los casos del acuerdo).
  * Personas ficticias; tarifas de partida como en la hoja «NOVIEMBRE 26» del Excel de turnos.
  */
-import { guardarTurnos, leerProgramaDiario, leerTurnos } from "@/lib/planStore";
+import { guardarTurnos, leerPlan, leerProgramaDiario, leerTurnos } from "@/lib/planStore";
+import { diaDeTurno } from "@/lib/programaDiario";
+import { lunesDe } from "@/lib/semana";
 import { FESTIVOS_2026, REGLAS_INICIALES, aMin, sumar, diaSemana } from "@/lib/turnos";
 import { ApiError } from "./client";
-import { INICIO_JORNADA, type TurnosDatos, type TurnosPersona, type TurnosRiegoDia } from "./types";
+import { mockEncadenado } from "./mock";
+import type { TurnosDatos, TurnosPersona, TurnosRiegoDia } from "./types";
 
 const P = (id: string, nombre: string, rotacion: boolean, afp: number, movTurno = 0, extra: Partial<TurnosPersona> = {}): TurnosPersona => ({
   id,
@@ -84,26 +88,23 @@ function riegoEstimado(fecha: string): [number, number][] {
 
 /**
  * Riego por día calendario (00:00 → 24:00). Cada turno de la programación
- * diaria con bloques es una hora de riego; la programación del día F va de las
- * 17:00 de F-1 a las 16:59 de F.
+ * diaria con bloques es una hora de riego.
  */
 export function mockRiegoTurnos(campoId: string, desde: string, hasta: string): TurnosRiegoDia[] {
-  const programa = new Map<string, [number, number][]>();
-  for (let f = desde; f <= sumar(hasta, 1); f = sumar(f, 1)) {
-    const g = leerProgramaDiario(campoId, f);
-    for (const t of g?.turnos ?? []) {
-      if (!t.bloques.length) continue;
-      const dia = t.horaInicio >= INICIO_JORNADA ? sumar(f, -1) : f;
-      const m = aMin(t.horaInicio);
-      const lista = programa.get(dia) ?? [];
-      lista.push([m, m + 60]);
-      programa.set(dia, lista);
+  const real = new Map<string, TurnosRiegoDia>();
+  for (const d of mockEncadenado(campoId, sumar(desde, -1), sumar(hasta, 1))) {
+    if (!leerProgramaDiario(campoId, d.fecha) && !leerPlan(campoId, lunesDe(d.fecha))) continue;
+    if (!real.has(d.fecha)) real.set(d.fecha, { fecha: d.fecha, tramos: [], origen: d.origen });
+    for (const h of d.horasConRiego) {
+      const dia = sumar(d.fecha, diaDeTurno(h, d.inicio));
+      const r = real.get(dia) ?? { fecha: dia, tramos: [], origen: d.origen };
+      r.tramos.push([aMin(h), aMin(h) + 60]);
+      real.set(dia, r);
     }
   }
   const out: TurnosRiegoDia[] = [];
   for (let f = desde; f <= hasta; f = sumar(f, 1)) {
-    const p = programa.get(f);
-    out.push(p ? { fecha: f, tramos: p, origen: "programa" } : { fecha: f, tramos: riegoEstimado(f), origen: "estimado" });
+    out.push(real.get(f) ?? { fecha: f, tramos: riegoEstimado(f), origen: "estimado" });
   }
   return out;
 }
